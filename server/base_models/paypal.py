@@ -16,6 +16,7 @@ class CheckoutCreateRequest(BaseModel):
     purchase_ihra_membership: bool = False
     spectator_single_day_passes: int = 0
     spectator_weekend_passes: int = 0
+    promo_code: Optional[str] = None
 
 class CheckoutCreateResponse(BaseModel):
     paypal_order_id: str
@@ -72,10 +73,12 @@ class PayPalCheckoutRead(MongoReadModel):
 
     @classmethod
     def from_mongo(cls, document):
-        data = super().from_mongo(document)
+        if not document:
+            return None
 
         return cls(
-            **data,
+            id=str(document.id),
+            paypal_order_id=document.paypal_order_id,
             event=(
                 EventBase.from_mongo(document.event)
                 if getattr(document, "event", None)
@@ -86,6 +89,9 @@ class PayPalCheckoutRead(MongoReadModel):
                 if getattr(document, "racer", None)
                 else None
             ),
+            spectator_single_day_passes=document.spectator_single_day_passes or 0,
+            spectator_weekend_passes=document.spectator_weekend_passes or 0,
+            is_captured=document.is_captured,
             created_at=(
                 document.created_at.isoformat()
                 if getattr(document, "created_at", None)

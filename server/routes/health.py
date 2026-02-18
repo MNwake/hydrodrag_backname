@@ -12,3 +12,4 @@ def health(request: Request):
         "status": "ok" if db_status["status"] == "ok" else "degraded",
         "database": db_status,
     }
+

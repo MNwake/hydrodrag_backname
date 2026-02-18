@@ -75,17 +75,24 @@ class RacerController:
 
 
     async def upload_waiver(self, file: UploadFile) -> Racer:
+        signed_at = utcnow()
+        timestamp = signed_at.strftime("%Y%m%d_%H%M%S")
+
         pdf_path = await PDFService.save_pdf(
             owner_type="racers",
             owner_id=str(self.model.id),
-            name="waiver",
+            name=f"waiver_{timestamp}",
             file=file,
         )
 
-        self.model.waiver_path = pdf_path
-        self.model.waiver_signed_at = utcnow()
-        self.model.save()
+        # Initialize list if missing
+        if not self.model.waiver_paths:
+            self.model.waiver_paths = []
 
+        self.model.waiver_paths.append(pdf_path)
+        self.model.waiver_signed_at = signed_at
+
+        self.model.save()
         return self.model
 
     async def add_pwc(self, pwc_id: str) -> Racer:

@@ -1,13 +1,14 @@
 # server/routes/admin/hydrodrags.py
 
-from fastapi import APIRouter, Depends, UploadFile, File, HTTPException
-from pathlib import Path
 import uuid
+from pathlib import Path
+
+from fastapi import APIRouter, Depends, UploadFile, File, HTTPException
 
 from core.controllers.hydrodrags_controller import HydroDragsConfigController
 from core.models.hydrodrags import HydroDragsConfig
 from server.base_models.hydrodrags import HydroDragsConfigUpdate, SponsorCreate, SponsorUpdate, HydroDragsConfigBase, \
-    NewsItemCreate, NewsItemUpdate
+    NewsItemCreate, NewsItemUpdate, WaiverUpdateSchema, AssetUpdateResponse
 from utils.dependencies import require_admin_key  # whatever you already use
 
 router = APIRouter(
@@ -16,9 +17,10 @@ router = APIRouter(
     dependencies=[Depends(require_admin_key)]
 )
 
+
 @router.put("")
 async def update_hydrodrags_config(
-    payload: HydroDragsConfigUpdate,
+        payload: HydroDragsConfigUpdate,
 ):
     controller = HydroDragsConfigController()
     return controller.update_config(payload)
@@ -29,15 +31,18 @@ async def get_hydrodrags_config():
     cfg = HydroDragsConfig.get()
     return HydroDragsConfigBase.from_mongo(cfg)
 
+
 @router.post("/sponsors")
 def add_sponsor(payload: SponsorCreate):
     return HydroDragsConfigController().add_sponsor(payload.model_dump())
+
 
 @router.patch("/sponsors/{index}")
 def update_sponsor(index: int, payload: SponsorUpdate):
     return HydroDragsConfigController().update_sponsor(
         index, payload.model_dump(exclude_unset=True)
     )
+
 
 @router.delete("/sponsors/{index}")
 def delete_sponsor(index: int):
@@ -48,15 +53,18 @@ def delete_sponsor(index: int):
 def add_media_partner(payload: SponsorCreate):
     return HydroDragsConfigController().add_media_partner(payload.model_dump())
 
+
 @router.patch("/media-partners/{index}")
 def update_media_partner(index: int, payload: SponsorUpdate):
     return HydroDragsConfigController().update_media_partner(
         index, payload.model_dump(exclude_unset=True)
     )
 
+
 @router.delete("/media-partners/{index}")
 def delete_media_partner(index: int):
     return HydroDragsConfigController().delete_media_partner(index)
+
 
 @router.post("/upload/sponsor-image")
 async def upload_sponsor_image(file: UploadFile = File(...)):
@@ -78,7 +86,8 @@ async def upload_sponsor_image(file: UploadFile = File(...)):
         "logo_url": f"/assets/sponsors/{filename}"
     }
 
-@router.post("/upload/sponsor-image")
+
+@router.post("/upload/media-image")
 async def upload_media_image(file: UploadFile = File(...)):
     if not file.content_type.startswith("image/"):
         raise HTTPException(400, "Invalid image type")
@@ -86,7 +95,7 @@ async def upload_media_image(file: UploadFile = File(...)):
     ext = Path(file.filename).suffix
     filename = f"{uuid.uuid4().hex}{ext}"
 
-    save_dir = Path("assets/sponsors")
+    save_dir = Path("assets/media")
     save_dir.mkdir(parents=True, exist_ok=True)
 
     file_path = save_dir / filename
@@ -103,30 +112,28 @@ async def upload_media_image(file: UploadFile = File(...)):
 def add_hero_news(payload: NewsItemCreate):
     return HydroDragsConfigController().add_hero_news(payload.model_dump())
 
+
 @router.patch("/hero-news/{index}")
 def update_hero_news(index: int, payload: NewsItemUpdate):
     return HydroDragsConfigController().update_hero_news(
         index, payload.model_dump(exclude_unset=True)
     )
 
+
 @router.delete("/hero-news/{index}")
 def delete_hero_news(index: int):
     return HydroDragsConfigController().delete_hero_news(index)
 
-
-# server/routes/admin/hydrodrags.py
-
-from fastapi import UploadFile, File
-from server.base_models.hydrodrags import AssetUpdateResponse
 
 # -------------------------
 # Logo
 # -------------------------
 
 @router.post("/logo", response_model=AssetUpdateResponse)
-def upload_logo(file: UploadFile = File(...)):
+async def upload_logo(file: UploadFile = File(...)):
     controller = HydroDragsConfigController()
-    url = controller.update_logo(file)
+    url = await controller.update_logo(file)
+    print(url)
     return {"field": "logo_url", "url": url}
 
 
@@ -142,9 +149,9 @@ def delete_logo():
 # -------------------------
 
 @router.post("/banner", response_model=AssetUpdateResponse)
-def upload_banner(file: UploadFile = File(...)):
+async def upload_banner(file: UploadFile = File(...)):
     controller = HydroDragsConfigController()
-    url = controller.update_banner(file)
+    url = await controller.update_banner(file)
     return {"field": "banner_url", "url": url}
 
 
@@ -153,3 +160,10 @@ def delete_banner():
     controller = HydroDragsConfigController()
     controller.delete_banner()
     return {"field": "banner_url", "url": None}
+
+
+@router.put("/waiver")
+def update_waiver(data: WaiverUpdateSchema):
+    controller = HydroDragsConfigController()
+    config = controller.update_waiver(data.model_dump(exclude_unset=True))
+    return HydroDragsConfigBase.from_mongo(config)

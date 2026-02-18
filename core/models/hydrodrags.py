@@ -1,10 +1,12 @@
+from datetime import datetime, timezone
+
 from mongoengine import (
     StringField,
     FloatField,
     BooleanField,
     ListField,
     EmbeddedDocument,
-    EmbeddedDocumentField,
+    EmbeddedDocumentField, DateTimeField,
 )
 from core.models import BaseDocument
 
@@ -12,6 +14,15 @@ from core.models import BaseDocument
 # -------------------------
 # Embedded documents
 # -------------------------
+
+
+class PromoCode(EmbeddedDocument):
+    code = StringField(required=True)  # "RACER29"
+    type = StringField(
+        required=True,
+        choices=["single_class", "all_classes"],
+    )
+    is_active = BooleanField(default=True)
 
 class Sponsor(EmbeddedDocument):
     name = StringField(required=True)
@@ -34,6 +45,15 @@ class NewsItem(EmbeddedDocument):
     description = StringField()
     media_url = StringField()  # image OR video (admin decides)
     is_active = BooleanField(default=True)
+
+
+class WaiverConfig(EmbeddedDocument):
+    title = StringField(default="HydroDrag Waiver")
+    version = StringField(required=True, default="2026")
+    effective_date = DateTimeField(default=lambda: datetime.now(timezone.utc))
+    content = StringField(required=True)
+    is_active = BooleanField(default=True)
+
 # -------------------------
 # Main config document
 # -------------------------
@@ -54,6 +74,8 @@ class HydroDragsConfig(BaseDocument):
     es = EmbeddedDocumentField(SpanishContent)
 
     news = ListField(EmbeddedDocumentField(NewsItem))
+    waiver = EmbeddedDocumentField(WaiverConfig)
+
     # -------- Contact --------
     email = StringField()
     phone = StringField()
@@ -62,9 +84,9 @@ class HydroDragsConfig(BaseDocument):
 
     # -------- Pricing (GLOBAL) --------
     ihra_membership_price = FloatField(default=85.00)
-
     spectator_single_day_price = FloatField(default=0.00)
     spectator_weekend_price = FloatField(default=35.00)
+    promo_codes = ListField(EmbeddedDocumentField(PromoCode))
 
     # -------- Sponsors --------
     sponsors = ListField(EmbeddedDocumentField(Sponsor))
@@ -72,6 +94,7 @@ class HydroDragsConfig(BaseDocument):
 
     # -------- Social --------
     social_links = ListField(EmbeddedDocumentField(SocialLink))
+
     # -------- Flags --------
     is_active = BooleanField(default=True)
 

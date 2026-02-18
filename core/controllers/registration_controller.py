@@ -1,3 +1,5 @@
+from typing import Optional
+
 from core.controllers.ticket_controller import TicketController
 from core.models.hydrodrags import HydroDragsConfig
 from core.models.paypal import PayPalCheckout
@@ -108,47 +110,82 @@ class EventRegistrationController:
             self,
             *,
             racer: Racer,
-            class_keys: list[str],
+            class_entries_map: dict[str, str],  # 🔥 FIX
             spectator_single_day_passes: int = 0,
             spectator_weekend_passes: int = 0,
             purchase_ihra_membership: bool = False,
+            promo_code: Optional[str] = None,
             paypal_service,
             return_url: str,
             cancel_url: str,
     ) -> dict:
+
         if not self.event:
             raise ValueError("Event is required")
 
-        class_map = {c.key: c for c in self.event.classes if c.is_active}
-        total = 0.0
         config = HydroDragsConfig.get()
+        class_map = {c.key: c for c in self.event.classes if c.is_active}
 
-        # ---- Classes ----
-        for key in class_keys:
-            event_class = class_map.get(key)
+        total = 0.0
+        discount = 0.0
+
+        class_prices = []
+        valid_entries = {}
+
+        for class_key, pwc_id in class_entries_map.items():
+            event_class = class_map.get(class_key)
             if not event_class:
                 continue
-            total += float(event_class.price)
 
-        # ---- Membership ----
+            class_prices.append(float(event_class.price))
+            valid_entries[class_key] = pwc_id  # 🔥 store real pwc_id
+
+        class_total = sum(class_prices)
+        applied_promo = None
+
+        if promo_code:
+            normalized = promo_code.strip().upper()
+
+            promo = next(
+                (
+                    p for p in (config.promo_codes or [])
+                    if p.code.upper() == normalized and p.is_active
+                ),
+                None,
+            )
+
+            if promo and class_prices:
+                applied_promo = promo.code
+
+                if promo.type == "single_class":
+                    discount = min(class_prices)
+
+                elif promo.type == "all_classes":
+                    discount = class_total
+
+        total += (class_total - discount)
+
         if purchase_ihra_membership:
             total += float(config.ihra_membership_price)
 
-        # ---- Spectators ----
         if spectator_single_day_passes:
-            total += float(spectator_single_day_passes) * float(config.spectator_single_day_price)
+            total += spectator_single_day_passes * float(config.spectator_single_day_price)
 
         if spectator_weekend_passes:
-            total += float(spectator_weekend_passes) * float(config.spectator_weekend_price)
+            total += spectator_weekend_passes * float(config.spectator_weekend_price)
 
-        total = round(total, 2)
+        total = max(0.0, round(total, 2))
+        discount = round(discount, 2)
 
-        # ---- PayPal Order ----
+        # 🔥 Create PayPal order with correct discounted amount
         order = await paypal_service.create_order(
             amount=total,
             return_url=return_url,
             cancel_url=cancel_url,
-            metadata={"reference_id": f"{self.event.id}:{racer.id}"},
+            metadata={
+                "reference_id": f"{self.event.id}:{racer.id}",
+                "promo_code": applied_promo,
+            },
         )
 
         approval_url = next(
@@ -157,10 +194,27 @@ class EventRegistrationController:
             if link["rel"] == "approve"
         )
 
+        # 🔥 Persist checkout with REAL pwc identifiers
+        PayPalCheckout(
+            paypal_order_id=order["id"],
+            event=self.event,
+            racer=racer,
+            class_entries=valid_entries,
+            purchase_ihra_membership=purchase_ihra_membership,
+            spectator_single_day_passes=spectator_single_day_passes,
+            spectator_weekend_passes=spectator_weekend_passes,
+            promo_code=applied_promo,
+            discount_applied=discount,
+            total_amount=total,
+            is_captured=False,
+        ).save()
+
         return {
             "paypal_order_id": order["id"],
             "approval_url": approval_url,
             "amount": total,
+            "discount_applied": discount,
+            "promo_code": applied_promo,
         }
 
     async def capture_paypal_checkout(

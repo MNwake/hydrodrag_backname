@@ -1,13 +1,11 @@
 # server/base_models/hydrodrags.py
+from datetime import datetime
+
 from pydantic import BaseModel, Field
 from typing import List, Optional
 
 from server.base_models import MongoReadModel
 
-
-class AssetUpdateResponse(BaseModel):
-    field: str
-    url: Optional[str]
 
 # -------------------------
 # Embedded
@@ -30,6 +28,31 @@ class SpanishContentBase(BaseModel):
     tagline: Optional[str] = None
 
 
+class NewsItemBase(BaseModel):
+    title: str
+    description: Optional[str] = None
+    media_url: Optional[str] = None
+    is_active: bool = True
+
+class WaiverBase(BaseModel):
+    title: str
+    version: str
+    effective_date: Optional[datetime] = None
+    content: str
+    is_active: bool = True
+
+
+class PromoCodeBase(BaseModel):
+    code: str
+    type: str  # "single_class" | "all_classes"
+    is_active: bool = True
+
+
+
+# -------------------------
+# Create / Update Models
+# -------------------------
+
 class SponsorCreate(BaseModel):
     name: str
     logo_url: str
@@ -42,12 +65,6 @@ class SponsorUpdate(BaseModel):
     logo_url: Optional[str] = None
     website_url: Optional[str] = None
     is_active: Optional[bool] = None
-
-class NewsItemBase(BaseModel):
-    title: str
-    description: Optional[str] = None
-    media_url: Optional[str] = None
-    is_active: bool = True
 
 
 class NewsItemCreate(BaseModel):
@@ -63,8 +80,32 @@ class NewsItemUpdate(BaseModel):
     media_url: Optional[str] = None
     is_active: Optional[bool] = None
 
+
+class PromoCodeCreate(BaseModel):
+    code: str
+    type: str  # "single_class" | "all_classes"
+    is_active: bool = True
+
+
+class PromoCodeUpdate(BaseModel):
+    code: Optional[str] = None
+    type: Optional[str] = None
+    is_active: Optional[bool] = None
+
+class AssetUpdateResponse(BaseModel):
+    field: str
+    url: Optional[str]
+
+class WaiverUpdateSchema(BaseModel):
+    title: Optional[str] = None
+    version: Optional[str] = None
+    effective_date: Optional[datetime] = None
+    content: Optional[str] = None
+    is_active: Optional[bool] = None
+
+
 # -------------------------
-# Main config
+# Main config update
 # -------------------------
 
 class HydroDragsConfigUpdate(BaseModel):
@@ -85,10 +126,16 @@ class HydroDragsConfigUpdate(BaseModel):
     spectator_single_day_price: Optional[float] = None
     spectator_weekend_price: Optional[float] = None
 
+    # Promo Codes
+    promo_codes: Optional[List[PromoCodeBase]] = None
+
     # Flags
     is_active: Optional[bool] = None
 
 
+# ==========================================================
+# Main config read model
+# ==========================================================
 
 class HydroDragsConfigBase(MongoReadModel):
     # -------- Branding / About --------
@@ -99,7 +146,7 @@ class HydroDragsConfigBase(MongoReadModel):
     news: List[NewsItemBase] = []
     logo_url: Optional[str] = None
     banner_url: Optional[str] = None
-
+    waiver: Optional[WaiverBase] = None
 
     # -------- Contact --------
     email: Optional[str] = None
@@ -111,6 +158,9 @@ class HydroDragsConfigBase(MongoReadModel):
     ihra_membership_price: float
     spectator_single_day_price: float
     spectator_weekend_price: float
+
+    # -------- Promo Codes --------
+    promo_codes: List[PromoCodeBase] = []
 
     # -------- Sponsors / Media --------
     sponsors: List[SponsorBase] = []

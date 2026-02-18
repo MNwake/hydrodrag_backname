@@ -40,7 +40,7 @@ class RacerBase(MongoReadModel):
     banner_image_updated_at: Optional[datetime] = None
     profile_image_updated_at: Optional[datetime] = None
 
-    waiver_path: Optional[str] = None
+    waiver_paths: Optional[list[str]] = None
     waiver_signed_at: Optional[datetime] = None
 
 
@@ -52,7 +52,7 @@ class RacerBase(MongoReadModel):
     @computed_field
     @property
     def has_valid_waiver(self) -> bool:
-        if not self.waiver_signed_at:
+        if not self.waiver_paths or not self.waiver_signed_at:
             return False
 
         signed_at = self.waiver_signed_at

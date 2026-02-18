@@ -39,7 +39,7 @@ class Racer(BaseDocument):
     banner_image_path = StringField()
     banner_image_updated_at = DateTimeField()
 
-    waiver_path = StringField()
+    waiver_paths = ListField(StringField())
     waiver_signed_at = DateTimeField()
 
     meta = {"collection": "racers"}

@@ -56,32 +56,17 @@ async def create_checkout(
     controller = EventRegistrationController(event=event)
     paypal = PayPalService()
 
-    # Create PayPal order first (so we get the order id)
     result = await controller.create_paypal_checkout(
         racer=racer,
-        class_keys=[c.class_key for c in payload.class_entries],
+        class_entries_map={c.class_key: c.pwc_id for c in payload.class_entries},  # 🔥 FIX
         spectator_single_day_passes=payload.spectator_single_day_passes,
         spectator_weekend_passes=payload.spectator_weekend_passes,
         purchase_ihra_membership=payload.purchase_ihra_membership,
+        promo_code=payload.promo_code,
         paypal_service=paypal,
         return_url=f"{settings.api_base_url}/paypal/return",
         cancel_url=f"{settings.api_base_url}/paypal/cancel",
     )
-
-    # Persist the checkout intent keyed by paypal_order_id
-    class_entries_map = {c.class_key: c.pwc_id for c in payload.class_entries}
-
-    existing = PayPalCheckout.objects(paypal_order_id=result["paypal_order_id"]).first()
-    if not existing:
-        PayPalCheckout(
-            event=event,
-            racer=racer,
-            paypal_order_id=result["paypal_order_id"],
-            class_entries=class_entries_map,
-            spectator_single_day_passes=payload.spectator_single_day_passes,
-            spectator_weekend_passes=payload.spectator_weekend_passes,
-            purchase_ihra_membership=payload.purchase_ihra_membership,
-        ).save()
 
     return result
 

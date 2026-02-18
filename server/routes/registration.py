@@ -3,6 +3,7 @@
 from fastapi import APIRouter, Depends, HTTPException
 
 from core.models.event import Event
+from core.models.hydrodrags import HydroDragsConfig
 from core.models.pwc import PWC
 from core.models.racer import Racer
 from core.models.registration import EventRegistration
@@ -162,3 +163,28 @@ async def get_registrations_by_racer_id(racer_id: str):
         for r in regs
     ]
 
+
+@router.post("/promo/verify")
+async def verify_promo_code(payload: dict):
+    code = payload.get("promo_code")
+    if not code:
+        raise HTTPException(400, "Promo code required")
+
+    config = HydroDragsConfig.get()
+
+    promo = next(
+        (
+            p for p in (config.promo_codes or [])
+            if p.code.upper() == code.strip().upper() and p.is_active
+        ),
+        None,
+    )
+
+    if not promo:
+        return {"valid": False}
+
+    return {
+        "valid": True,
+        "code": promo.code,
+        "type": promo.type,
+    }

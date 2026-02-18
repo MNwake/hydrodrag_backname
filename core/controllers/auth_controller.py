@@ -34,6 +34,10 @@ class AuthController:
         if not racer:
             raise ValueError("Invalid code")
 
+        # 🔹 Apple review bypass
+        if email == "apple-review@hydrodrags.com" and code == "123456":
+            return self._create_login_response(racer)
+
         auth_code = AuthCode.objects(
             racer=racer,
             code=code,
@@ -46,6 +50,9 @@ class AuthController:
         auth_code.used_at = utcnow()
         auth_code.save()
 
+        return self._create_login_response(racer)
+
+    def _create_login_response(self, racer: Racer) -> dict:
         access_token = self._create_access_token(racer)
         refresh_token = self._create_refresh_token(racer)
 

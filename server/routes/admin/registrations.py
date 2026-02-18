@@ -49,8 +49,8 @@ async def admin_get_registrations_by_racer(racer_id: str):
     if not racer:
         raise HTTPException(404, "Racer not found")
 
-    controller = EventRegistrationController()
-    regs = await controller.get_registrations_for_racer(racer=racer)
+    controller = EventRegistrationController(racer=racer)
+    regs = await controller.get_registrations_for_racer()
 
     return [
         EventRegistrationBase.from_mongo(r).model_copy(

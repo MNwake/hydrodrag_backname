@@ -1,5 +1,7 @@
 from fastapi import APIRouter, HTTPException, UploadFile, File, Query, Depends
+from starlette.responses import FileResponse
 
+from core.controllers.export_controller import ExportController
 from core.models.event import Event
 from core.controllers.event_controller import EventController
 
@@ -84,3 +86,20 @@ async def admin_upload_event_image(
 
     updated = await EventController(event).update_event_image(file)
     return EventBase.from_mongo(updated)
+
+
+@router.get("/{event_id}/classes/{class_key}/export-pdf")
+async def admin_export_class_pdf(event_id: str, class_key: str):
+    event = Event.objects(id=event_id).first()
+    if not event:
+        raise HTTPException(404, "Event not found")
+
+    controller = ExportController(event=event, class_key=class_key)
+
+    file_path = await controller.export_class_pdf()
+
+    return FileResponse(
+        path=str(file_path),
+        media_type="application/pdf",
+        filename=file_path.name,
+    )

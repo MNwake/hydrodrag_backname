@@ -7,9 +7,11 @@ from core.models.hydrodrags import (
     HydroDragsConfig,
     Sponsor,
     SocialLink,
-    SpanishContent, NewsItem,
+    SpanishContent, NewsItem, WaiverConfig,
 )
+
 ASSETS_DIR = Path("assets")
+
 
 class HydroDragsConfigController:
     def __init__(self):
@@ -40,6 +42,18 @@ class HydroDragsConfigController:
 
         self.config.save()
         return self.config
+
+    def update_waiver(self, data: dict):
+        config = HydroDragsConfig.get()
+
+        if not config.waiver:
+            config.waiver = WaiverConfig()
+
+        for field, value in data.items():
+            setattr(config.waiver, field, value)
+
+        config.save()
+        return config
 
     # -------------------------
     # Sponsors
@@ -124,16 +138,18 @@ class HydroDragsConfigController:
         self.config.save()
         return removed
 
-
     # -------------------------
     # Logo
     # -------------------------
 
-    def update_logo(self, file: UploadFile) -> str:
+    async def update_logo(self, file: UploadFile) -> str:
         path = ASSETS_DIR / "logo.png"
+        ASSETS_DIR.mkdir(parents=True, exist_ok=True)
+
+        contents = await file.read()
 
         with path.open("wb") as f:
-            f.write(file.file.read())
+            f.write(contents)
 
         self.config.logo_url = "/assets/logo.png"
         self.config.save()
@@ -147,11 +163,13 @@ class HydroDragsConfigController:
     # Banner
     # -------------------------
 
-    def update_banner(self, file: UploadFile) -> str:
+    async def update_banner(self, file: UploadFile) -> str:
         path = ASSETS_DIR / "banner.png"
 
+        contents = await file.read()
+
         with path.open("wb") as f:
-            f.write(file.file.read())
+            f.write(contents)
 
         self.config.banner_url = "/assets/banner.png"
         self.config.save()

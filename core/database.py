@@ -2,11 +2,7 @@ from mongoengine import connect, disconnect
 from pymongo.errors import PyMongoError
 
 from core.config.settings import Settings
-from core.models.event import Event
-from core.models.hydrodrags import HydroDragsConfig
-from core.models.paypal import PayPalCheckout
-from core.models.racer import Racer
-from core.models.spectator_ticket import SpectatorTicket
+from core.models.hydrodrags import HydroDragsConfig, PromoCode
 
 
 class Database:

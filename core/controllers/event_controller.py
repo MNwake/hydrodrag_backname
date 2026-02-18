@@ -83,3 +83,6 @@ class EventController:
         self.event.save()
 
         return self.model
+
+    async def export_class_pdf(self, class_key):
+        pass

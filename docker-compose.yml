@@ -9,10 +9,12 @@ services:
     depends_on:
       - mongodb
     restart: unless-stopped
+    volumes:
+      - ../assets:/app/assets
 
   mongodb:
     image: mongo:4.4.18
-    container_name: hydrodrags-mongodb   # 👈 ADD THIS
+    container_name: hydrodrags-mongodb
     volumes:
       - mongo_data:/data/db
     restart: unless-stopped
