@@ -22,7 +22,8 @@ class SpectatorTicket(BaseDocument):
     payment = ReferenceField(PayPalCheckout, null=True)
 
     purchaser_name = StringField(required=True)
-    purchaser_phone = StringField(required=True)
+    purchaser_phone = StringField(required=False, default="")
+    purchaser_email = StringField(null=True)
 
     ticket_code = StringField(
         required=True,

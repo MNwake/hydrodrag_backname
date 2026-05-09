@@ -1,4 +1,6 @@
+import logging
 from typing import Optional
+from uuid import uuid4
 
 from core.controllers.ticket_controller import TicketController
 from core.models.hydrodrags import HydroDragsConfig
@@ -10,6 +12,9 @@ from core.models.racer import Racer
 from core.models.spectator_ticket import SpectatorTicket
 from utils.dependencies import settings
 from utils.email_service import EmailService
+from utils import utcnow
+
+logger = logging.getLogger(__name__)
 
 
 class EventRegistrationController:
@@ -177,6 +182,88 @@ class EventRegistrationController:
         total = max(0.0, round(total, 2))
         discount = round(discount, 2)
 
+        # Free registrations should bypass PayPal and be finalized immediately.
+        if total <= 0:
+            free_order_id = f"FREE-{uuid4().hex}"
+            free_checkout = PayPalCheckout(
+                paypal_order_id=free_order_id,
+                event=self.event,
+                racer=racer,
+                class_entries=valid_entries,
+                purchase_ihra_membership=purchase_ihra_membership,
+                spectator_single_day_passes=spectator_single_day_passes,
+                spectator_weekend_passes=spectator_weekend_passes,
+                promo_code=applied_promo,
+                discount_applied=discount,
+                total_amount=total,
+                is_captured=True,
+            )
+            free_checkout.save()
+
+            class_map = {c.key: c for c in self.event.classes if c.is_active}
+            registrations_written = 0
+            for class_key, pwc_identifier in (free_checkout.class_entries or {}).items():
+                event_class = class_map.get(class_key)
+                if not event_class:
+                    continue
+
+                reg = EventRegistration.objects(
+                    event=self.event,
+                    racer=racer,
+                    class_key=class_key,
+                ).first()
+
+                if not reg:
+                    reg = EventRegistration(
+                        event=self.event,
+                        racer=racer,
+                        pwc_identifier=pwc_identifier,
+                        class_key=event_class.key,
+                        class_name=event_class.name,
+                        price=float(event_class.price),
+                    )
+
+                reg.is_paid = True
+                reg.payment = free_checkout
+                reg.save()
+                registrations_written += 1
+
+            if free_checkout.purchase_ihra_membership:
+                racer.membership_purchased_at = free_checkout.created_at
+                racer.membership_number = racer.membership_number or f"IHRA-{racer.id}"
+                racer.save()
+
+            TicketController.create_spectator_tickets(
+                event=self.event,
+                quantity=free_checkout.spectator_single_day_passes or 0,
+                ticket_type="single_day",
+                purchaser_name=racer.full_name,
+                purchaser_phone=racer.phone,
+                racer=racer,
+                payment=free_checkout,
+            )
+
+            TicketController.create_spectator_tickets(
+                event=self.event,
+                quantity=free_checkout.spectator_weekend_passes or 0,
+                ticket_type="weekend",
+                purchaser_name=racer.full_name,
+                purchaser_phone=racer.phone,
+                racer=racer,
+                payment=free_checkout,
+            )
+
+            return {
+                "success": True,
+                "free_checkout": True,
+                "paypal_order_id": free_order_id,
+                "approval_url": "",
+                "amount": total,
+                "discount_applied": discount,
+                "promo_code": applied_promo,
+                "registrations_written": registrations_written,
+            }
+
         # 🔥 Create PayPal order with correct discounted amount
         order = await paypal_service.create_order(
             amount=total,
@@ -252,100 +339,137 @@ class EventRegistrationController:
                 "already_captured": True,
             }
 
-        # 1️⃣ Capture with PayPal
-        capture = await paypal_service.capture_order(order_id=paypal_order_id)
-        status_ = capture.get("status")
-
-        if status_ != "COMPLETED":
+        locked_checkout = PayPalCheckout.objects(
+            id=checkout.id,
+            is_captured=False,
+            capture_processing__ne=True,
+        ).modify(
+            new=True,
+            set__capture_processing=True,
+        )
+        if not locked_checkout:
+            refreshed = PayPalCheckout.objects(id=checkout.id).first()
+            if refreshed and refreshed.is_captured:
+                return {
+                    "success": True,
+                    "paypal_order_id": paypal_order_id,
+                    "paypal_status": "COMPLETED",
+                    "already_captured": True,
+                }
             return {
                 "success": False,
                 "paypal_order_id": paypal_order_id,
-                "paypal_status": status_,
-                "raw": capture,
+                "error": "Checkout is currently being processed",
             }
+        checkout = locked_checkout
 
-        # 2️⃣ Registrations
-        class_map = {c.key: c for c in self.event.classes if c.is_active}
-        registrations_written = 0
+        try:
+            # 1️⃣ Capture with PayPal
+            capture = await paypal_service.capture_order(order_id=paypal_order_id)
+            status_ = capture.get("status")
 
-        for class_key, pwc_identifier in (checkout.class_entries or {}).items():
-            event_class = class_map.get(class_key)
-            if not event_class:
-                continue
+            if status_ != "COMPLETED":
+                return {
+                    "success": False,
+                    "paypal_order_id": paypal_order_id,
+                    "paypal_status": status_,
+                    "raw": capture,
+                }
 
-            reg = EventRegistration.objects(
-                event=self.event,
-                racer=racer,
-                class_key=class_key,
-            ).first()
+            # 2️⃣ Registrations
+            class_map = {c.key: c for c in self.event.classes if c.is_active}
+            registrations_written = 0
 
-            if not reg:
-                reg = EventRegistration(
+            for class_key, pwc_identifier in (checkout.class_entries or {}).items():
+                event_class = class_map.get(class_key)
+                if not event_class:
+                    continue
+
+                reg = EventRegistration.objects(
                     event=self.event,
                     racer=racer,
-                    pwc_identifier=pwc_identifier,
-                    class_key=event_class.key,
-                    class_name=event_class.name,
-                    price=float(event_class.price),
+                    class_key=class_key,
+                ).first()
+
+                if not reg:
+                    reg = EventRegistration(
+                        event=self.event,
+                        racer=racer,
+                        pwc_identifier=pwc_identifier,
+                        class_key=event_class.key,
+                        class_name=event_class.name,
+                        price=float(event_class.price),
+                    )
+
+                reg.is_paid = True
+                reg.payment = checkout  # 🔥 IMPORTANT FIX
+                reg.save()
+                registrations_written += 1
+
+            # 3️⃣ IHRA Membership (FIXED)
+            if checkout.purchase_ihra_membership:
+                racer.membership_purchased_at = checkout.created_at
+                racer.membership_number = racer.membership_number or f"IHRA-{racer.id}"
+                racer.save()
+
+            # 4️⃣ Spectator Tickets (REFactored)
+            TicketController.create_spectator_tickets(
+                event=self.event,
+                quantity=checkout.spectator_single_day_passes or 0,
+                ticket_type="single_day",
+                purchaser_name=racer.full_name,
+                purchaser_phone=racer.phone,
+                racer=racer,
+                payment=checkout,
+            )
+
+            TicketController.create_spectator_tickets(
+                event=self.event,
+                quantity=checkout.spectator_weekend_passes or 0,
+                ticket_type="weekend",
+                purchaser_name=racer.full_name,
+                purchaser_phone=racer.phone,
+                racer=racer,
+                payment=checkout,
+            )
+
+            # 5️⃣ Finalize checkout
+            checkout.is_captured = True
+            checkout.captured_at = utcnow()
+            checkout.save()
+            # 🔥 EMAIL RECEIPT + TICKETS
+            email = EmailService(settings)
+
+            tickets = SpectatorTicket.objects(payment=checkout)
+            try:
+                await email.send_purchase_receipt(
+                    to_email=racer.email,
+                    purchaser_name=racer.full_name,
+                    paypal_order_id=paypal_order_id,
+                    amount=float(capture["purchase_units"][0]["payments"]["captures"][0]["amount"]["value"]),
+                    tickets=[
+                        {
+                            "ticket_code": t.ticket_code,
+                            "ticket_type": t.ticket_type,
+                        }
+                        for t in tickets
+                    ],
+                )
+            except Exception as exc:
+                logger.warning(
+                    "Racer receipt email failed order=%s racer=%s error=%s",
+                    paypal_order_id,
+                    racer.id,
+                    exc,
                 )
 
-            reg.is_paid = True
-            reg.payment = checkout  # 🔥 IMPORTANT FIX
-            reg.save()
-            registrations_written += 1
-
-        # 3️⃣ IHRA Membership (FIXED)
-        if checkout.purchase_ihra_membership:
-            racer.membership_purchased_at = checkout.created_at
-            racer.membership_number = racer.membership_number or f"IHRA-{racer.id}"
-            racer.save()
-
-        # 4️⃣ Spectator Tickets (REFactored)
-        TicketController.create_spectator_tickets(
-            event=self.event,
-            quantity=checkout.spectator_single_day_passes or 0,
-            ticket_type="single_day",
-            purchaser_name=racer.full_name,
-            purchaser_phone=racer.phone,
-            racer=racer,
-            payment=checkout,
-        )
-
-        TicketController.create_spectator_tickets(
-            event=self.event,
-            quantity=checkout.spectator_weekend_passes or 0,
-            ticket_type="weekend",
-            purchaser_name=racer.full_name,
-            purchaser_phone=racer.phone,
-            racer=racer,
-            payment=checkout,
-        )
-
-        # 5️⃣ Finalize checkout
-        checkout.is_captured = True
-        checkout.save()
-        # 🔥 EMAIL RECEIPT + TICKETS
-        email = EmailService(settings)
-
-        tickets = SpectatorTicket.objects(payment=checkout)
-
-        await email.send_purchase_receipt(
-            to_email=racer.email,
-            purchaser_name=racer.full_name,
-            paypal_order_id=paypal_order_id,
-            amount=float(capture["purchase_units"][0]["payments"]["captures"][0]["amount"]["value"]),
-            tickets=[
-                {
-                    "ticket_code": t.ticket_code,
-                    "ticket_type": t.ticket_type,
-                }
-                for t in tickets
-            ],
-        )
-
-        return {
-            "success": True,
-            "paypal_order_id": paypal_order_id,
-            "paypal_status": status_,
-            "registrations_written": registrations_written,
-        }
+            return {
+                "success": True,
+                "paypal_order_id": paypal_order_id,
+                "paypal_status": status_,
+                "registrations_written": registrations_written,
+            }
+        finally:
+            PayPalCheckout.objects(id=checkout.id).update(
+                set__capture_processing=False,
+            )

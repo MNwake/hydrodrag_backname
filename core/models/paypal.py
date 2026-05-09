@@ -5,6 +5,7 @@ from mongoengine import (
     StringField,
     BooleanField,
     IntField,
+    DateTimeField,
     DictField, FloatField,
 )
 from core.models import BaseDocument
@@ -20,6 +21,7 @@ class PayPalCheckout(BaseDocument):
 
     # Spectator-only purchaser info
     purchaser_name = StringField(null=True)
+    purchaser_email = StringField(null=True)   # ✅ add this
     purchaser_phone = StringField(null=True)
 
 
@@ -39,8 +41,13 @@ class PayPalCheckout(BaseDocument):
     total_amount = FloatField(required=True)
 
     is_captured = BooleanField(default=False)
+    capture_processing = BooleanField(default=False)
+    captured_at = DateTimeField(null=True)
 
     meta = {
         "collection": "paypal_checkouts",
-        "indexes": ["paypal_order_id"],
+        "indexes": [
+            "paypal_order_id",
+            ("is_captured", "capture_processing"),
+        ],
     }

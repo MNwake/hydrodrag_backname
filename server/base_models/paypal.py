@@ -1,4 +1,4 @@
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, EmailStr
 from typing import List, Dict, Optional
 
 from server.base_models import MongoReadModel
@@ -7,15 +7,15 @@ from server.base_models.racer import RacerBase
 
 
 class CheckoutClassEntry(BaseModel):
-    class_key: str = Field(..., example="pro_spec")
-    pwc_id: str = Field(..., example="Yamaha")
+    class_key: str = Field(..., min_length=1, example="pro_spec")
+    pwc_id: str = Field(..., min_length=1, example="Yamaha")
 
 
 class CheckoutCreateRequest(BaseModel):
     class_entries: List[CheckoutClassEntry]
     purchase_ihra_membership: bool = False
-    spectator_single_day_passes: int = 0
-    spectator_weekend_passes: int = 0
+    spectator_single_day_passes: int = Field(default=0, ge=0, le=50)
+    spectator_weekend_passes: int = Field(default=0, ge=0, le=50)
     promo_code: Optional[str] = None
 
 class CheckoutCreateResponse(BaseModel):
@@ -28,7 +28,7 @@ class PayPalCaptureRequest(BaseModel):
     paypal_order_id: str
 
 class CheckoutCaptureRequest(BaseModel):
-    paypal_order_id: str
+    paypal_order_id: str = Field(min_length=1)
 
 class PayPalCaptureResponse(BaseModel):
     paypal_order_id: str
@@ -50,11 +50,12 @@ class PayPalOrderResponse(BaseModel):
 
 
 class SpectatorCheckoutCreateRequest(BaseModel):
-    purchaser_name: str
-    purchaser_phone: str
-    billing_zip: Optional[str] = None
-    spectator_single_day_passes: int = 0
-    spectator_weekend_passes: int = 0
+    purchaser_name: str = Field(min_length=1, max_length=120)
+    purchaser_phone: str = Field(min_length=1, max_length=32)
+    purchaser_email: EmailStr
+    purchaser_zip: Optional[str] = None
+    spectator_single_day_passes: int = Field(default=0, ge=0, le=50)
+    spectator_weekend_passes: int = Field(default=0, ge=0, le=50)
 
 
 

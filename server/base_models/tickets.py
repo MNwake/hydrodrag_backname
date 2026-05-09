@@ -1,5 +1,7 @@
 from datetime import datetime
-from typing import Optional
+from typing import Literal, Optional
+
+from pydantic import BaseModel, EmailStr, Field, model_validator
 
 from server.base_models import MongoReadModel
 from server.base_models.event import EventBase
@@ -17,7 +19,8 @@ class SpectatorTicketBase(MongoReadModel):
 
     # purchaser info
     purchaser_name: str
-    purchaser_phone: str
+    purchaser_phone: str = ""
+    purchaser_email: Optional[str] = None
 
     ticket_code: str
     ticket_type: str  # "single_day" | "weekend"
@@ -79,3 +82,37 @@ class SpectatorTicketAdminBase(SpectatorTicketBase):
                 ),
             }
         )
+
+
+class AdminCreateSpectatorTicketRequest(BaseModel):
+    """Admin-issued complimentary spectator tickets (no purchase)."""
+
+    ticket_type: Literal["single_day", "weekend"]
+    quantity: int = Field(default=1, ge=1, le=50)
+    purchaser_name: str = Field(min_length=1, max_length=200)
+    purchaser_phone: Optional[str] = Field(default=None, max_length=50)
+    purchaser_email: Optional[EmailStr] = None
+    send_email: bool = True
+
+    @model_validator(mode="after")
+    def require_email_when_sending(self):
+        if self.send_email and not self.purchaser_email:
+            raise ValueError("purchaser_email is required when send_email is true")
+        return self
+
+
+class AdminCreateSpectatorTicketResponse(BaseModel):
+    tickets: list[SpectatorTicketBase]
+    email_sent: bool
+    email_error: Optional[str] = None
+
+
+class ResendTicketEmailRequest(BaseModel):
+    ticket_code: str = Field(min_length=1, max_length=80)
+    to_email: Optional[EmailStr] = None
+
+
+class ResendTicketEmailResponse(BaseModel):
+    email_sent: bool
+    to_email: str
+    email_error: Optional[str] = None
