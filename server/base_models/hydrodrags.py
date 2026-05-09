@@ -48,6 +48,16 @@ class PromoCodeBase(BaseModel):
     is_active: bool = True
 
 
+class RuleItemBase(BaseModel):
+    title: str
+    description: str
+
+
+class RuleCategoryBase(BaseModel):
+    category: str
+    rules: List[RuleItemBase] = Field(default_factory=list)
+
+
 
 # -------------------------
 # Create / Update Models
@@ -114,6 +124,7 @@ class HydroDragsConfigUpdate(BaseModel):
     about: Optional[str] = None
     tagline: Optional[str] = None
     es: Optional[SpanishContentBase] = None
+    rules: Optional[List[RuleCategoryBase]] = None
 
     # Contact
     email: Optional[str] = None
@@ -147,6 +158,7 @@ class HydroDragsConfigBase(MongoReadModel):
     logo_url: Optional[str] = None
     banner_url: Optional[str] = None
     waiver: Optional[WaiverBase] = None
+    rules: Optional[List[RuleCategoryBase]] = None
 
     # -------- Contact --------
     email: Optional[str] = None

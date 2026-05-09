@@ -26,6 +26,9 @@ class Racer(BaseDocument):
     country = StringField()
     zip_postal_code = StringField()
 
+    organization = StringField()
+    class_category = StringField()
+
     bio = StringField()
     sponsors = ListField(StringField())
     pwc_id = ListField(StringField())

@@ -102,6 +102,21 @@ class EventRegistrationAdminBase(MongoReadModel):
 
     @computed_field
     @property
+    def has_valid_waiver(self) -> bool:
+        return bool(self.racer and self.racer.has_valid_waiver)
+
+    @computed_field
+    @property
+    def is_of_age(self) -> bool:
+        return bool(self.racer and self.racer.is_of_age)
+
+    @computed_field
+    @property
+    def has_ihra_membership(self) -> bool:
+        return bool(self.racer and self.racer.membership_number)
+
+    @computed_field
+    @property
     def is_eliminated(self) -> bool:
         return self.losses >= 2
 
@@ -114,6 +129,8 @@ class EventRegistrationAdminBase(MongoReadModel):
             class_name=document.class_name,
             price=float(document.price),
             losses=document.losses,
+            top_speed=document.top_speed,
+            speed_updated_at=document.speed_updated_at,
             is_paid=document.is_paid,
             created_at=document.created_at,
             racer=RacerBase.from_mongo(document.racer),
@@ -129,6 +146,28 @@ class EventRegistrationAdminBase(MongoReadModel):
 # ==========================================================
 # CLIENT RESPONSE MODEL (FULLY HYDRATED — SAME AS ADMIN)
 # ==========================================================
+
+class EventRegistrationAdminUpdate(BaseModel):
+    """Admin patch payload for event registrations."""
+
+    losses: Optional[int] = None
+    is_paid: Optional[bool] = None
+
+    # Optional: top-speed editing for speed-format events.
+    top_speed: Optional[float] = None
+    speed_updated_at: Optional[datetime] = None
+
+    # Optional: directly toggle the linked PayPal checkout captured state.
+    # Prefer `is_paid` in the admin UI — it also syncs capture on the linked checkout.
+    payment_is_captured: Optional[bool] = None
+
+    # Move / re-target registration (validated against event classes and racer PWCs).
+    event_id: Optional[str] = None
+    class_key: Optional[str] = None
+    pwc_id: Optional[str] = None
+    # Legacy / admin: store raw identifier when it is not a PWC document id (e.g. older data).
+    pwc_identifier: Optional[str] = None
+
 
 class EventRegistrationClientBase(MongoReadModel):
     id: str

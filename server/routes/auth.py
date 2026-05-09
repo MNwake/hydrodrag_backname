@@ -34,3 +34,16 @@ async def refresh_token(payload: RefreshTokenRequest):
         return await auth_controller.refresh_token(payload.refresh_token)
     except ValueError:
         raise HTTPException(status_code=400, detail="Invalid or expired token")
+
+
+# NEW
+@router.post("/delete-account")
+async def delete_account(payload: VerifyCodeRequest):
+    try:
+        await auth_controller.delete_account(
+            payload.email,
+            payload.code,
+        )
+        return {"status": "deleted"}
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid or expired code")

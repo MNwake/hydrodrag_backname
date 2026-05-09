@@ -7,7 +7,7 @@ from core.models.hydrodrags import (
     HydroDragsConfig,
     Sponsor,
     SocialLink,
-    SpanishContent, NewsItem, WaiverConfig,
+    SpanishContent, NewsItem, WaiverConfig, RuleCategory,
 )
 
 ASSETS_DIR = Path("assets")
@@ -39,6 +39,13 @@ class HydroDragsConfigController:
         if "es" in data:
             es_data = data["es"]
             self.config.es = SpanishContent(**es_data) if es_data else None
+
+        if "rules" in data:
+            rules_data = data["rules"]
+            self.config.rules = (
+                [RuleCategory.from_payload(r) for r in rules_data]
+                if rules_data else []
+            )
 
         self.config.save()
         return self.config

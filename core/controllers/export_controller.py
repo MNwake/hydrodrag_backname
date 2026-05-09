@@ -217,6 +217,8 @@ class ExportController:
 
             data = [["Bracket", "Racer A", "Racer B", "Winner"]]
 
+            bracket_headers = {"W": "Winners", "L": "Losers", "C": "Championship"}
+
             for m in round_obj.matchups:
                 racer_a = (
                     m.racer_a.racer.full_name
@@ -232,7 +234,7 @@ class ExportController:
                 )
 
                 data.append([
-                    m.bracket,
+                    bracket_headers.get(m.bracket, m.bracket),
                     racer_a,
                     racer_b,
                     winner,

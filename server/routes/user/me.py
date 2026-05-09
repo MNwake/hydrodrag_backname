@@ -6,6 +6,7 @@ from pydantic import BaseModel
 from core.controllers.racer_controller import RacerController
 from core.models.racer import Racer
 from core.models.spectator_ticket import SpectatorTicket
+from server.base_models.pwc import UpdatePWCRequest
 from server.base_models.racer import RacerBase
 from server.base_models.registration import EventRegistrationClientBase
 from server.base_models.tickets import SpectatorTicketBase
@@ -95,3 +96,34 @@ async def get_my_registrations(
     registrations = await controller.get_registrations_for_racer()
 
     return [EventRegistrationClientBase.from_mongo(r) for r in registrations]
+
+
+
+@router.patch("/pwc/{pwc_id}", response_model=RacerBase)
+async def update_pwc(
+    pwc_id: str,
+    payload: UpdatePWCRequest,
+    racer: Racer = Depends(get_current_racer),
+):
+    controller = RacerController(racer)
+
+    try:
+        updated = await controller.update_pwc(pwc_id, payload.new_name)
+        return RacerBase.from_mongo(updated)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+
+@router.delete("/pwc/{pwc_id}", response_model=RacerBase)
+async def delete_pwc(
+    pwc_id: str,
+    racer: Racer = Depends(get_current_racer),
+):
+    controller = RacerController(racer)
+
+    try:
+        updated = await controller.delete_pwc(pwc_id)
+        return RacerBase.from_mongo(updated)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))

@@ -17,9 +17,10 @@ class RacerController:
 
     @classmethod
     async def create_racer(self, payload: 'RacerCreate') -> Racer:
-        racer = Racer.objects(email=payload.email).first()
+        racer = Racer.objects(email=payload.email.strip()).first()
 
         data = payload.model_dump(exclude_unset=True)
+        data = {k: v.strip() if isinstance(v, str) else v for k, v in data.items()}
 
         if racer:
             for field, value in data.items():
@@ -28,17 +29,16 @@ class RacerController:
             racer = Racer(**data)
 
         racer.save()
-
         return racer
 
     async def update_racer(self, payload: 'RacerUpdate') -> Racer:
         data = payload.model_dump(exclude_unset=True)
+        data = self._normalize_strings(data)
 
         for field, value in data.items():
             setattr(self.model, field, value)
 
         self.model.save()
-
         return self.model
 
     async def update_profile_image(self, file: UploadFile) -> Racer:
@@ -114,4 +114,49 @@ class RacerController:
         return self.model
 
 
+    def _normalize_strings(self, data: dict) -> dict:
+        def clean(value):
+            if isinstance(value, str):
+                return " ".join(value.strip().split())
+            return value
 
+        return {k: clean(v) for k, v in data.items()}
+
+
+
+    async def update_pwc(self, pwc_id: str, new_name: str) -> Racer:
+        pwc_id = pwc_id.strip()
+        new_name = " ".join(new_name.strip().split())
+
+        if not pwc_id:
+            raise ValueError("Original PWC ID cannot be empty")
+
+        if not new_name:
+            raise ValueError("New PWC name cannot be empty")
+
+        if not self.model.pwc_id or pwc_id not in self.model.pwc_id:
+            raise ValueError(f"PWC ID '{pwc_id}' not found")
+
+        # Prevent duplicates
+        if new_name in self.model.pwc_id:
+            raise ValueError(f"PWC name '{new_name}' already exists")
+
+        index = self.model.pwc_id.index(pwc_id)
+        self.model.pwc_id[index] = new_name
+
+        self.model.save()
+        return self.model
+
+    async def delete_pwc(self, pwc_id: str) -> Racer:
+        pwc_id = " ".join(pwc_id.strip().split())
+
+        if not pwc_id:
+            raise ValueError("PWC ID cannot be empty")
+
+        if not self.model.pwc_id or pwc_id not in self.model.pwc_id:
+            raise ValueError(f"PWC ID '{pwc_id}' not found")
+
+        self.model.pwc_id.remove(pwc_id)
+
+        self.model.save()
+        return self.model

@@ -1,4 +1,5 @@
 # core/models/auth_code.py
+import logging
 from datetime import timedelta, timezone
 
 from mongoengine import StringField, DateTimeField, ReferenceField
@@ -6,6 +7,8 @@ from mongoengine import StringField, DateTimeField, ReferenceField
 from core.models import BaseDocument
 from core.models.racer import Racer
 from utils import utcnow
+
+logger = logging.getLogger(__name__)
 
 
 class AuthCode(BaseDocument):
@@ -31,7 +34,7 @@ class AuthCode(BaseDocument):
     def create(cls, racer: Racer, minutes: int = 10):
         expires = utcnow() + timedelta(minutes=minutes)
 
-        print("Creating AuthCode expires_at:", expires, "tzinfo:", expires.tzinfo)
+        logger.debug("Creating AuthCode expires_at=%s tzinfo=%s", expires, expires.tzinfo)
 
         return cls(
             racer=racer,

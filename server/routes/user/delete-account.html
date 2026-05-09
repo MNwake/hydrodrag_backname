@@ -1,10 +1,64 @@
 <!DOCTYPE html>
-<html lang="en">
+<html>
 <head>
-  <meta charset="UTF-8">
-  <title>$Title$</title>
+  <title>HydroDrags Account Deletion</title>
+  <meta charset="UTF-8" />
 </head>
 <body>
-$END$
+  <h1>Delete HydroDrags Account</h1>
+
+  <div id="step1">
+    <p>Enter your account email:</p>
+    <input type="email" id="email" required />
+    <button onclick="requestCode()">Send Verification Code</button>
+  </div>
+
+  <div id="step2" style="display:none;">
+    <p>Enter the verification code sent to your email:</p>
+    <input type="text" id="code" />
+    <button onclick="deleteAccount()">Delete Account</button>
+  </div>
+
+  <p id="message"></p>
+
+  <script>
+    const API_BASE = "https://api.hydrodrags.com/auth";
+
+    async function requestCode() {
+      const email = document.getElementById("email").value;
+
+      const res = await fetch(`${API_BASE}/request-code`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email })
+      });
+
+      if (res.ok) {
+        document.getElementById("step2").style.display = "block";
+        document.getElementById("message").innerText = "Verification code sent.";
+      } else {
+        document.getElementById("message").innerText = "Error sending code.";
+      }
+    }
+
+    async function deleteAccount() {
+      const email = document.getElementById("email").value;
+      const code = document.getElementById("code").value;
+
+      const res = await fetch(`${API_BASE}/delete-account`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email, code })
+      });
+
+      if (res.ok) {
+        document.getElementById("message").innerText =
+          "Your account has been permanently deleted.";
+      } else {
+        document.getElementById("message").innerText =
+          "Invalid or expired code.";
+      }
+    }
+  </script>
 </body>
 </html>

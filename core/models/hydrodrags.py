@@ -54,6 +54,27 @@ class WaiverConfig(EmbeddedDocument):
     content = StringField(required=True)
     is_active = BooleanField(default=True)
 
+
+class RuleItem(EmbeddedDocument):
+    title = StringField(required=True)
+    description = StringField(required=True)
+
+    @classmethod
+    def from_payload(cls, data: dict) -> "RuleItem":
+        return cls(**data)
+
+
+class RuleCategory(EmbeddedDocument):
+    category = StringField(required=True)  # e.g. "Safety", "Equipment"
+    rules = ListField(EmbeddedDocumentField(RuleItem))
+
+    @classmethod
+    def from_payload(cls, data: dict) -> "RuleCategory":
+        if "rules" in data and data["rules"] is not None:
+            data["rules"] = [RuleItem.from_payload(r) for r in data["rules"]]
+        return cls(**data)
+
+
 # -------------------------
 # Main config document
 # -------------------------
@@ -75,6 +96,7 @@ class HydroDragsConfig(BaseDocument):
 
     news = ListField(EmbeddedDocumentField(NewsItem))
     waiver = EmbeddedDocumentField(WaiverConfig)
+    rules = ListField(EmbeddedDocumentField(RuleCategory))
 
     # -------- Contact --------
     email = StringField()

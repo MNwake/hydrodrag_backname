@@ -187,6 +187,87 @@ Please bring your QR code to the event.
             )
 
         self._send(msg)
+
+    async def send_admin_issued_spectator_tickets(
+        self,
+        *,
+        to_email: EmailStr,
+        purchaser_name: str,
+        tickets: list[dict],
+        for_resend: bool = False,
+    ) -> None:
+        """Email QR attachments for staff-issued passes or admin resend of any ticket."""
+        msg = EmailMessage()
+
+        msg["From"] = f"{self._from_name} <{self._from_email}>"
+        msg["To"] = to_email
+        msg["Reply-To"] = self._from_email
+        msg["Subject"] = (
+            "Your HydroDrags spectator ticket(s) (resent)"
+            if for_resend
+            else "Your HydroDrags spectator ticket(s)"
+        )
+        msg["Date"] = formatdate(localtime=True)
+        msg["Message-ID"] = make_msgid()
+
+        if for_resend:
+            intro = (
+                "We're resending your spectator ticket QR code(s) below. "
+                "If you already have them, you can ignore this message."
+            )
+        else:
+            intro = (
+                "Your spectator ticket QR code(s) are attached below."
+            )
+
+        msg.set_content(
+            f"""
+Hello {purchaser_name},
+
+{intro}
+
+Your tickets are attached to this email.
+
+Please bring your QR code to the event.
+
+— HydroDrags
+"""
+        )
+
+        html = f"""
+<html>
+<body style="font-family:Arial;background:#f2f2f2;padding:20px;">
+<div style="background:#ffffff;padding:25px;border-radius:8px;max-width:600px;margin:auto;">
+<h2>Your HydroDrags spectator ticket(s)</h2>
+<p>Hello {purchaser_name},</p>
+<p>{intro}</p>
+<p>Your tickets are attached below as QR code passes.</p>
+<p>We look forward to seeing you at the event.</p>
+<hr>
+<p style="font-size:12px;color:#777;">© HydroDrags</p>
+</div>
+</body>
+</html>
+"""
+
+        msg.add_alternative(html, subtype="html")
+
+        for t in tickets:
+            image_bytes = self._generate_ticket_image(
+                ticket_code=t["ticket_code"],
+                ticket_type=t["ticket_type"],
+                purchaser_name=purchaser_name,
+            )
+
+            msg.add_attachment(
+                image_bytes,
+                maintype="image",
+                subtype="png",
+                filename=f"HydroDrags-Ticket-{t['ticket_code']}.png",
+            )
+
+        self._send(msg)
+
     # ======================================================
     # AUTH CODE EMAIL
     # ======================================================

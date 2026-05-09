@@ -96,3 +96,6 @@ class PWCPublic(BaseModel):
     modifications: list[str] = []
     is_primary: bool
 
+
+class UpdatePWCRequest(BaseModel):
+    new_name: str

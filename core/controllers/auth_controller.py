@@ -1,6 +1,7 @@
 # core/controllers/auth_controller.py
 import secrets
 from datetime import timedelta
+from pathlib import Path
 
 import jwt
 from pydantic import EmailStr
@@ -86,6 +87,37 @@ class AuthController:
             "token_type": "bearer",
             "profile_complete": racer.is_profile_completed,
         }
+
+    # NEW METHOD
+    async def delete_account(self, email: EmailStr, code: str) -> None:
+        racer = Racer.objects(email=email).first()
+        if not racer:
+            raise ValueError("Invalid code")
+
+        auth_code = AuthCode.objects(
+            racer=racer,
+            code=code,
+            used_at=None,
+        ).first()
+
+        if not auth_code or auth_code.is_expired:
+            raise ValueError("Invalid or expired code")
+
+        auth_code.used_at = utcnow()
+        auth_code.save()
+
+        # 🔥 Delete refresh tokens
+        AuthRefreshToken.objects(racer=racer).delete()
+
+        # 🔥 Delete racer assets directory
+        racer_assets = Path(f"assets/racers/{racer.id}")
+        if racer_assets.exists():
+            import shutil
+            shutil.rmtree(racer_assets)
+
+        # 🔥 Delete racer
+        racer.delete()
+
 
     # -----------------------
     # helpers

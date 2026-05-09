@@ -28,6 +28,9 @@ class RacerBase(MongoReadModel):
     country: Optional[str] = None
     zip_postal_code: Optional[str] = None
 
+    organization: Optional[str] = None
+    class_category: Optional[str] = None
+
     bio: Optional[str] = None
     sponsors: Optional[list[str]] = None
     pwc_id: Optional[list[str]] = None
