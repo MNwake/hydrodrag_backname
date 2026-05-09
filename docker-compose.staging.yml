@@ -1,0 +1,22 @@
+services:
+  backend:
+    build: .
+    container_name: hydrodrags-backend-staging
+
+    env_file:
+      - .env.staging
+
+    ports:
+      - "127.0.0.1:8102:8000"
+
+    restart: unless-stopped
+
+    volumes:
+      - ../assets:/app/assets
+
+    networks:
+      - backend_default
+
+networks:
+  backend_default:
+    external: true

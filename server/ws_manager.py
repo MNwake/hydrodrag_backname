@@ -1,9 +1,12 @@
 import json
+import logging
 
 from fastapi import WebSocket
 from typing import Dict, Set
 
 from fastapi.encoders import jsonable_encoder
+
+logger = logging.getLogger(__name__)
 
 
 class WebSocketManager:
@@ -18,23 +21,22 @@ class WebSocketManager:
         await websocket.accept()
         self._connections.setdefault(channel, set()).add(websocket)
 
-        print(
-            f"🔌 WS CONNECT | channel={channel} | "
-            f"connections={len(self._connections[channel])}"
+        logger.info(
+            "WS CONNECT channel=%s connections=%s",
+            channel,
+            len(self._connections[channel]),
         )
 
     def disconnect(self, channel: str, websocket: WebSocket):
-        if channel in self._connections:
-            self._connections[channel].discard(websocket)
-
-            print(
-                f"❌ WS DISCONNECT | channel={channel} | "
-                f"connections={len(self._connections[channel])}"
-            )
-
-            if not self._connections[channel]:
-                del self._connections[channel]
-                print(f"🧹 WS CHANNEL EMPTY | channel={channel}")
+        if channel not in self._connections:
+            return
+        self._connections[channel].discard(websocket)
+        remaining = len(self._connections[channel])
+        if remaining == 0:
+            del self._connections[channel]
+            logger.info("WS DISCONNECT channel=%s remaining=0 (channel closed)", channel)
+        else:
+            logger.info("WS DISCONNECT channel=%s remaining=%s", channel, remaining)
 
     async def broadcast(self, channel: str, payload: dict):
         if channel not in self._connections:
@@ -46,7 +48,8 @@ class WebSocketManager:
 
         dead = set()
 
-        for ws in self._connections[channel]:
+        # Iterate over a snapshot to avoid set-size mutation edge cases.
+        for ws in list(self._connections[channel]):
             try:
                 await ws.send_text(message)
             except Exception:

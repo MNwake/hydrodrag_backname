@@ -1,10 +1,37 @@
+import logging
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.exception_handlers import (
+    http_exception_handler,
+    request_validation_exception_handler,
+)
+from fastapi.exceptions import HTTPException, RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from starlette.responses import JSONResponse, Response
 
 from core.config.settings import Settings
 from core.database import Database
+from utils.logging_config import (
+    RequestLoggingMiddleware,
+    attach_uvicorn_ws_noise_filters,
+    configure_logging,
+)
+
+logger = logging.getLogger("hydrodrags.app")
+
+
+async def _unhandled_exception_handler(request: Request, exc: Exception) -> Response:
+    if isinstance(exc, HTTPException):
+        return await http_exception_handler(request, exc)
+    if isinstance(exc, RequestValidationError):
+        return await request_validation_exception_handler(request, exc)
+
+    logging.getLogger("hydrodrags.errors").exception(
+        "Unhandled exception | path=%s",
+        request.url.path,
+    )
+    return JSONResponse(status_code=500, content={"detail": "Internal server error"})
 
 
 class HydrodragsApp:
@@ -23,21 +50,26 @@ class HydrodragsApp:
 
     @asynccontextmanager
     async def _lifespan(self, app: FastAPI):
-        print("Starting up HydroDrags API...")
+        attach_uvicorn_ws_noise_filters()
+        logger.info("Starting up HydroDrags API")
         self._db.connect()
         yield
-        print("Shutting down HydroDrags API...")
+        logger.info("Shutting down HydroDrags API")
         self._db.disconnect()
 
     def create_app(self) -> FastAPI:
         if self._server:
             return self._server
 
+        configure_logging(self._settings)
+
         self._server = FastAPI(
             title="HydroDrags API",
             version="1.0.0",
             lifespan=self._lifespan,
         )
+
+        self._server.add_exception_handler(Exception, _unhandled_exception_handler)
 
         self._server.add_middleware(
             CORSMiddleware,
@@ -46,6 +78,7 @@ class HydrodragsApp:
             allow_methods=["*"],
             allow_headers=["*"],
         )
+        self._server.add_middleware(RequestLoggingMiddleware)
 
         self._server.state.app = self
         self._register_routes()
