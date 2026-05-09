@@ -1,6 +1,9 @@
+import logging
+
 from server.ws_manager import WebSocketManager
 
 ws_manager = WebSocketManager()
+logger = logging.getLogger(__name__)
 
 
 class ScoreBroadcaster:
@@ -13,14 +16,12 @@ class ScoreBroadcaster:
     async def broadcast_brackets_payload(*, event_id: str, class_key: str | None, rounds_payload: list):
         channel = f"event:{event_id}"
 
-        print(
-            f"📣 WS BROADCAST | type=brackets_update | "
-            f"channel={channel} | class={class_key} | "
-            f"rounds={len(rounds_payload)}"
+        logger.info(
+            "WS BROADCAST type=brackets_update channel=%s class=%s rounds=%s",
+            channel,
+            class_key,
+            len(rounds_payload),
         )
-        print("#############################")
-        print(f"Payload: {rounds_payload}")
-        print("#############################")
 
         await ws_manager.broadcast(
             channel=f"event:{event_id}",
@@ -41,13 +42,11 @@ class ScoreBroadcaster:
     ):
         channel = f"event:{event_id}"
 
-        print(
-            f"📣 WS BROADCAST | type=speed_session_update | "
-            f"channel={channel} | class={class_key}"
+        logger.info(
+            "WS BROADCAST type=speed_session_update channel=%s class=%s",
+            channel,
+            class_key,
         )
-        print("#############################")
-        print(f"Payload: {payload}")
-        print("#############################")
         await ws_manager.broadcast(
             channel=f"event:{event_id}",
             payload={

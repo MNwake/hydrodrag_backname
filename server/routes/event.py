@@ -1,4 +1,6 @@
 # server/routes/events.py
+import logging
+
 from fastapi import APIRouter, HTTPException, Query, UploadFile, File
 
 from core.controllers.event_controller import EventController
@@ -8,6 +10,7 @@ from server.base_models.event import EventCreate, EventBase, EventResponse, Even
 from server.base_models.round import RoundBase, BracketsBase
 
 router = APIRouter(prefix="/events", tags=["Events"])
+logger = logging.getLogger(__name__)
 
 
 @router.post("/", response_model=EventBase)
@@ -94,7 +97,11 @@ async def fetch_event_rounds(
     event_id: str,
     class_key: str | None = Query(default=None),
 ):
-    print("Getting rounds for event: ", event_id, " class: ", class_key or "all")
+    logger.debug(
+        "fetch_event_rounds event_id=%s class_key=%s",
+        event_id,
+        class_key or "all",
+    )
     event = Event.objects(id=event_id).first()
     if not event:
         raise HTTPException(status_code=404, detail="Event not found")
@@ -103,5 +110,5 @@ async def fetch_event_rounds(
         event=event,
         class_key=class_key,
     )
-    print("Found rounds: ", rounds_qs)
+    logger.debug("fetch_event_rounds count=%s", len(rounds_qs))
     return [BracketsBase.from_mongo(r) for r in rounds_qs]

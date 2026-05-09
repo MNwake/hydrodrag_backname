@@ -1,4 +1,5 @@
 import random
+import uuid
 from typing import Optional
 
 from core.controllers.score_broadcaster import ScoreBroadcaster
@@ -110,6 +111,33 @@ def _move_fair_bye_to_end(*, event: Event, class_key: str, regs: list[EventRegis
     return remaining
 
 
+def _championship_matchup(ra: EventRegistration, rb: EventRegistration) -> Matchup:
+    """Grand finals: head-to-head until someone has two losses. Lower loss count first; tie-break by id."""
+    a, b = ra, rb
+    if a.losses > b.losses:
+        a, b = b, a
+    elif a.losses == b.losses and str(a.id) > str(b.id):
+        a, b = b, a
+    return Matchup(
+        racer_a=a,
+        racer_b=b,
+        bracket="C",
+        seed_a=1,
+        seed_b=2,
+    )
+
+
+def _loser_source_w_index(round_obj: Round, reg_id: str) -> tuple[int, str]:
+    """Sort key: index of the W matchup this rider lost, then id (late / unknown last)."""
+    for idx, m in enumerate(round_obj.matchups):
+        if m.bracket != "W" or not m.winner or not m.racer_b:
+            continue
+        loser = RoundController._get_loser(m)
+        if loser and str(loser.id) == reg_id:
+            return (idx, reg_id)
+    return (10**9, reg_id)
+
+
 # ==================================================================
 # RoundController
 # ==================================================================
@@ -133,6 +161,8 @@ class RoundController:
                 raise ValueError("Invalid winners bracket move")
             if bracket == "L" and reg.losses != 1:
                 raise ValueError("Invalid losers bracket move")
+            if bracket == "C" and reg.losses not in (0, 1):
+                raise ValueError("Invalid championship bracket move")
 
         # --------------------------------------------------
         # Winner handling
@@ -180,6 +210,7 @@ class RoundController:
             matchup.racer_b = reg
 
         self.round.updated_at = utcnow()
+        await TournamentService.sync_losers_bracket_for_round(self.round)
         self.round.save()
 
         await TournamentService.broadcast_brackets(event=self.round.event, class_key=self.round.class_key)
@@ -253,7 +284,12 @@ class TournamentService:
         )
 
     @staticmethod
-    async def create_round_auto(*, event: Event, class_key: str) -> Round:
+    async def create_round_auto(*, event: Event, class_key: str) -> Optional[Round]:
+        active = list(EventRegistration.objects(event=event, class_key=class_key, losses__lt=2))
+        if len(active) <= 1:
+            await TournamentService.broadcast_brackets(event=event, class_key=class_key)
+            return None
+
         round_number = Round.objects(event=event, class_key=class_key).count() + 1
 
         matchups = (
@@ -262,7 +298,6 @@ class TournamentService:
             else TournamentService._create_next_round(
                 event=event,
                 class_key=class_key,
-                round_number=round_number,
             )
         )
 
@@ -290,17 +325,109 @@ class TournamentService:
         await TournamentService.broadcast_brackets(event=event, class_key=class_key)
 
     @staticmethod
+    async def sync_losers_bracket_for_round(round_obj: Round) -> None:
+        """
+        Add or repair losers-bracket matchups on this round while winners bracket
+        is still in progress. Riders with one loss are paired into new L matchups
+        as soon as pairs are available; a single remaining rider gets a bye only
+        after every winners matchup in this round has a recorded winner.
+        """
+        event = round_obj.event
+        class_key = round_obj.class_key
+        matchups = list(round_obj.matchups)
+
+        w_matchups = [m for m in matchups if m.bracket == "W"]
+        if not w_matchups:
+            return
+
+        l_finished = [m for m in matchups if m.bracket == "L" and m.winner is not None]
+        l_open = [m for m in matchups if m.bracket == "L" and m.winner is None]
+
+        all_1l = list(EventRegistration.objects(event=event, class_key=class_key, losses=1))
+        all_1l_ids = {str(r.id) for r in all_1l}
+
+        winner_ids_from_finished_l = {str(m.winner.id) for m in l_finished if m.winner}
+        need_pairing = [r for r in all_1l if str(r.id) not in winner_ids_from_finished_l]
+
+        l_open_valid: list[Matchup] = []
+        for m in l_open:
+            ra, rb = m.racer_a, m.racer_b
+            if not ra or str(ra.id) not in all_1l_ids:
+                continue
+            if rb is not None and str(rb.id) not in all_1l_ids:
+                continue
+            l_open_valid.append(m)
+
+        in_open_ids = {str(x.id) for m in l_open_valid for x in [m.racer_a, m.racer_b] if x}
+        unplaced = [r for r in need_pairing if str(r.id) not in in_open_ids]
+
+        unplaced.sort(key=lambda r: _loser_source_w_index(round_obj, str(r.id)))
+
+        all_w_done = all(m.winner is not None for m in w_matchups)
+
+        new_l: list[Matchup] = []
+        max_seed = 0
+        for m in matchups:
+            max_seed = max(max_seed, m.seed_a, m.seed_b or 0)
+
+        seed_i = max_seed + 1
+        u = list(unplaced)
+        while len(u) >= 2:
+            a, b = u.pop(0), u.pop(0)
+            new_l.append(
+                Matchup(
+                    matchup_id=uuid.uuid4().hex,
+                    racer_a=a,
+                    racer_b=b,
+                    bracket="L",
+                    seed_a=seed_i,
+                    seed_b=seed_i + 1,
+                )
+            )
+            seed_i += 2
+
+        if len(u) == 1 and all_w_done:
+            bye = u[0]
+            new_l.append(
+                Matchup(
+                    matchup_id=uuid.uuid4().hex,
+                    racer_a=bye,
+                    racer_b=None,
+                    bracket="L",
+                    seed_a=seed_i,
+                    seed_b=None,
+                )
+            )
+
+        changed = bool(new_l) or (len(l_open_valid) != len(l_open))
+        if not changed:
+            return
+
+        round_obj.matchups = w_matchups + l_finished + l_open_valid + new_l
+
+    @staticmethod
     def _create_initial_bracket(event: Event, class_key: str) -> list[Matchup]:
         regs = list(EventRegistration.objects(event=event, class_key=class_key))
         random.shuffle(regs)
         return _build_winner_round(list(enumerate(regs, start=1)))
 
     @staticmethod
-    def _create_next_round(*, event: Event, class_key: str, round_number: int) -> list[Matchup]:
+    def _create_next_round(*, event: Event, class_key: str) -> list[Matchup]:
         racers = list(EventRegistration.objects(event=event, class_key=class_key, losses__lt=2))
 
         winners = [r for r in racers if r.losses == 0]
         losers = [r for r in racers if r.losses == 1]
+
+        prev = Round.objects(event=event, class_key=class_key).order_by("-round_number").first()
+        prev_had_championship = prev is not None and any(m.bracket == "C" for m in prev.matchups)
+
+        # Grand finals: undefeated vs one-loss, or rematch after losers-bracket winner forces a second final.
+        if len(winners) == 1 and len(losers) == 1:
+            return [_championship_matchup(winners[0], losers[0])]
+
+        if len(winners) == 0 and len(losers) == 2 and prev_had_championship:
+            a, b = sorted(losers, key=lambda r: str(r.id))
+            return [_championship_matchup(a, b)]
 
         # important: shuffle before selecting a fair bye recipient
         random.shuffle(winners)

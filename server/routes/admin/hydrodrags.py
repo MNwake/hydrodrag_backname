@@ -3,6 +3,8 @@
 import uuid
 from pathlib import Path
 
+import logging
+
 from fastapi import APIRouter, Depends, UploadFile, File, HTTPException
 
 from core.controllers.hydrodrags_controller import HydroDragsConfigController
@@ -16,6 +18,7 @@ router = APIRouter(
     tags=["Admin – HydroDrags"],
     dependencies=[Depends(require_admin_key)]
 )
+logger = logging.getLogger(__name__)
 
 
 @router.put("")
@@ -133,7 +136,7 @@ def delete_hero_news(index: int):
 async def upload_logo(file: UploadFile = File(...)):
     controller = HydroDragsConfigController()
     url = await controller.update_logo(file)
-    print(url)
+    logger.info("Logo updated url=%s", url)
     return {"field": "logo_url", "url": url}
 
 

@@ -42,6 +42,9 @@ class SpeedSessionController:
 
         elapsed = (now - started_at).total_seconds()
         elapsed -= self.session.total_paused_seconds or 0
+        if self.session.paused_at:
+            paused_at = self._to_utc(self.session.paused_at)
+            elapsed -= (now - paused_at).total_seconds()
 
         return max(0, int(self.session.duration_seconds - elapsed))
 
@@ -144,7 +147,7 @@ class SpeedSessionController:
         if not reg:
             raise ValueError("Invalid registration for this class")
 
-        if reg.top_speed is None or speed > reg.top_speed:
+        if reg.top_speed is None or reg.top_speed != speed:
             reg.top_speed = speed
             reg.speed_updated_at = utcnow()
             reg.save()
@@ -162,14 +165,32 @@ class SpeedSessionController:
         if not self.session or not self.session.rankings:
             return []
 
-        return [
-            {
-                "place": r.place,
-                "registration_id": r.registration_id,
-                "top_speed": r.top_speed,
-            }
-            for r in self.session.rankings
-        ]
+        registration_ids = [r.registration_id for r in self.session.rankings]
+        regs = {
+            str(reg.id): reg
+            for reg in EventRegistration.objects(id__in=registration_ids).select_related()
+        }
+
+        rankings = []
+        for ranking in self.session.rankings:
+            reg = regs.get(ranking.registration_id)
+            racer_name = None
+            if reg and getattr(reg, "racer", None):
+                racer = reg.racer
+                first = (getattr(racer, "first_name", "") or "").strip()
+                last = (getattr(racer, "last_name", "") or "").strip()
+                racer_name = f"{first} {last}".strip() or None
+
+            rankings.append(
+                {
+                    "place": ranking.place,
+                    "registration_id": ranking.registration_id,
+                    "top_speed": ranking.top_speed,
+                    "racer_name": racer_name,
+                }
+            )
+
+        return rankings
 
     def _rebuild_rankings(self) -> None:
         if not self.session:

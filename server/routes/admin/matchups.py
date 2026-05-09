@@ -47,6 +47,12 @@ async def admin_create_round(event_id: str, payload: RoundCreate):
         class_key=payload.class_key,
     )
 
+    if round_obj is None:
+        raise HTTPException(
+            400,
+            "No next round to create for this class (tournament may already be finished).",
+        )
+
     return RoundBase.from_mongo(round_obj)
 
 

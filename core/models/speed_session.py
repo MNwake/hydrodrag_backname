@@ -3,6 +3,7 @@ from mongoengine import (
     StringField,
     DateTimeField,
     IntField,
+    FloatField,
     ListField,
     EmbeddedDocument,
     EmbeddedDocumentField,
@@ -14,12 +15,12 @@ from core.models.event import Event
 
 class SpeedRankingEntry(EmbeddedDocument):
     registration_id = StringField(required=True)
-    top_speed = IntField(required=True)
+    top_speed = FloatField(required=True)
     place = IntField(required=True)
 
 
 class SpeedSession(BaseDocument):
-    event = ReferenceField(Event, required=True, index=True)
+    event = ReferenceField(Event, required=True)
     class_key = StringField(required=True)
 
     # Timing
@@ -36,9 +37,12 @@ class SpeedSession(BaseDocument):
     meta = {
         "collection": "speed_sessions",
         "indexes": [
-            ("event", "class_key"),
-        ],
-        "unique_indexes": [
-            ("event", "class_key"),
+            {
+                "fields": ["event", "class_key"],
+                "unique": True,
+                # Stable name; legacy default index event_1_class_key_1 is dropped on
+                # startup (see core.database._migrate_speed_session_indexes).
+                "name": "uq_speed_session_event_class",
+            },
         ],
     }

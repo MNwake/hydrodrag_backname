@@ -105,3 +105,109 @@ async def privacy_policy():
 </html>
         """.strip()
     )
+
+
+@router.get("/delete-account", response_class=HTMLResponse, include_in_schema=False)
+async def delete_account_page():
+    return HTMLResponse(
+        """
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>HydroDrags – Delete Account</title>
+  <style>
+    body { font-family: -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif; margin: 0; padding: 0; color:#111; }
+    .wrap { max-width: 600px; margin: 0 auto; padding: 40px 20px; }
+    h1 { margin-bottom: 10px; }
+    .card { background:#fafafa; border:1px solid #eee; border-radius:12px; padding:20px; margin-top:20px; }
+    input { width:100%; padding:10px; margin-top:10px; margin-bottom:10px; border-radius:8px; border:1px solid #ccc; }
+    button { padding:10px 16px; border:none; border-radius:8px; background:#111; color:#fff; cursor:pointer; }
+    button:hover { opacity:.9; }
+    .muted { color:#555; font-size:14px; }
+    .message { margin-top:15px; font-weight:500; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>Delete HydroDrags Account</h1>
+    <p class="muted">
+      You may permanently delete your HydroDrags account and associated personal data at any time.
+    </p>
+
+    <div class="card">
+      <div id="step1">
+        <label>Email associated with your account:</label>
+        <input type="email" id="email" required />
+        <button onclick="requestCode()">Send Verification Code</button>
+      </div>
+
+      <div id="step2" style="display:none;">
+        <label>Enter verification code:</label>
+        <input type="text" id="code" />
+        <button onclick="deleteAccount()">Delete My Account</button>
+      </div>
+
+      <div class="message" id="message"></div>
+    </div>
+
+    <div class="card">
+      <h3>What Happens When You Delete Your Account</h3>
+      <ul>
+        <li>Your profile information (name, email, phone, date of birth)</li>
+        <li>Your event registrations and uploaded files</li>
+        <li>Your stored authentication tokens</li>
+      </ul>
+      <p>
+        Account data is permanently deleted within 30 days of confirmation.
+        Certain anonymized competition statistics may be retained.
+      </p>
+    </div>
+  </div>
+
+  <script>
+    const API_BASE = "/auth";
+
+    async function requestCode() {
+      const email = document.getElementById("email").value;
+
+      const res = await fetch(`${API_BASE}/request-code`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email })
+      });
+
+      if (res.ok) {
+        document.getElementById("step2").style.display = "block";
+        document.getElementById("message").innerText =
+          "Verification code sent to your email.";
+      } else {
+        document.getElementById("message").innerText =
+          "Error sending verification code.";
+      }
+    }
+
+    async function deleteAccount() {
+      const email = document.getElementById("email").value;
+      const code = document.getElementById("code").value;
+
+      const res = await fetch(`${API_BASE}/delete-account`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email, code })
+      });
+
+      if (res.ok) {
+        document.getElementById("message").innerText =
+          "Your account has been permanently deleted.";
+      } else {
+        document.getElementById("message").innerText =
+          "Invalid or expired code.";
+      }
+    }
+  </script>
+</body>
+</html>
+        """.strip()
+    )
