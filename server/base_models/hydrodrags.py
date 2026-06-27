@@ -37,6 +37,7 @@ class NewsItemBase(BaseModel):
 class WaiverBase(BaseModel):
     title: str
     version: str
+    version_number: int = 1
     effective_date: Optional[datetime] = None
     content: str
     is_active: bool = True

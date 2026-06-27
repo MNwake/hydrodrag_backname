@@ -8,10 +8,12 @@ from core.controllers.event_controller import EventController
 from server.base_models.event import (
     EventBase,
     EventCreate,
+    DuplicateEventRequest,
     EventUpdate,
     EventResponse,
     EventListResponse,
 )
+from core.models.event import EventStatus
 from utils.dependencies import require_admin_key
 
 router = APIRouter(tags=["Admin Events"],
@@ -38,8 +40,11 @@ async def admin_get_event(event_id: str):
 async def admin_list_events(
     page: int = Query(1, ge=1),
     page_size: int = Query(100, ge=1, le=500),
+    status: EventStatus | None = Query(default=None),
 ):
     query = Event.objects
+    if status is not None:
+        query = query.filter(event_status=status.value)
     total = query.count()
 
     events = (
@@ -61,6 +66,8 @@ async def admin_update_event(event_id: str, payload: EventUpdate):
     event = Event.objects(id=event_id).first()
     if not event:
         raise HTTPException(404, "Event not found")
+    if getattr(event, "event_status", None) == EventStatus.COMPLETED.value:
+        raise HTTPException(409, "Completed events are read-only")
 
     updated = await EventController(event).update_event(payload)
     return EventBase.from_mongo(updated)
@@ -103,3 +110,26 @@ async def admin_export_class_pdf(event_id: str, class_key: str):
         media_type="application/pdf",
         filename=file_path.name,
     )
+
+
+@router.post("/{event_id}/mark-complete", response_model=EventBase)
+async def admin_mark_event_complete(event_id: str):
+    event = Event.objects(id=event_id).first()
+    if not event:
+        raise HTTPException(404, "Event not found")
+    updated = await EventController(event).mark_event_complete()
+    return EventBase.from_mongo(updated)
+
+
+@router.post("/{event_id}/duplicate", response_model=EventBase)
+async def admin_duplicate_event(event_id: str, payload: DuplicateEventRequest):
+    source_event = Event.objects(id=event_id).first()
+    if not source_event:
+        raise HTTPException(404, "Event not found")
+    created = await EventController.duplicate_event(
+        source_event,
+        new_name=payload.name,
+        start_date=payload.start_date,
+        end_date=payload.end_date,
+    )
+    return EventBase.from_mongo(created)

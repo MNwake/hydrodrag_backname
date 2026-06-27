@@ -53,6 +53,18 @@ def get_current_racer(
 
     return racer
 
+
+def get_optional_current_racer(
+    credentials: HTTPAuthorizationCredentials = Depends(security),
+) -> Racer | None:
+    if not credentials:
+        return None
+    try:
+        return get_current_racer(credentials)
+    except HTTPException:
+        return None
+
+
 def require_completed_profile(
     racer: Racer = Depends(get_current_racer),
 ) -> Racer:

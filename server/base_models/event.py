@@ -7,9 +7,11 @@ from datetime import datetime, timezone
 from enum import StrEnum
 from typing import Optional, List, Dict, Any
 
-from pydantic import BaseModel, Field, computed_field
+from pydantic import BaseModel, Field, computed_field, model_validator
 
-from core.models.event import EventFormat
+from bson import ObjectId
+
+from core.models.event import EventFormat, resolve_event_status
 from server.base_models import MongoReadModel
 from utils import utcnow
 
@@ -18,11 +20,28 @@ from utils import utcnow
 # Enums
 # ------------------------------------------------------------------
 
-class EventRegistrationStatus(StrEnum):
-    OPEN = "open"
-    CLOSED = "closed"
-    UPCOMING = "upcoming"
-    PAST = "past"
+class EventStatus(StrEnum):
+    DRAFT = "draft"
+    POSTED = "posted"
+    COMPLETED = "completed"
+
+
+LEGACY_STATUS_TO_EVENT_STATUS: dict[str, EventStatus] = {
+    "upcoming": EventStatus.POSTED,
+    "open": EventStatus.POSTED,
+    "closed": EventStatus.POSTED,
+    "past": EventStatus.COMPLETED,
+}
+
+
+def _apply_legacy_event_status(data: dict) -> dict:
+    resolved = resolve_event_status(
+        data.get("event_status"),
+        data.get("registration_status"),
+    )
+    data["event_status"] = EventStatus(resolved)
+    data.pop("registration_status", None)
+    return data
 
 
 # ------------------------------------------------------------------
@@ -80,6 +99,8 @@ class EventCreate(BaseModel):
 
     start_date: datetime
     end_date: Optional[datetime] = None
+    published_at: Optional[datetime] = None
+    completed_at: Optional[datetime] = None
     registration_open_date: Optional[datetime] = None
     registration_close_date: Optional[datetime] = None
 
@@ -87,8 +108,16 @@ class EventCreate(BaseModel):
     schedule: List[EventScheduleItem]
     event_info: EventInfo
 
-    registration_status: EventRegistrationStatus = EventRegistrationStatus.UPCOMING
+    event_status: EventStatus = EventStatus.DRAFT
+    registration_status: EventStatus | str | None = None
     is_published: bool = False
+
+    @model_validator(mode="before")
+    @classmethod
+    def map_legacy_status(cls, data: dict):
+        if not isinstance(data, dict):
+            return data
+        return _apply_legacy_event_status(data)
 
 
 class EventUpdate(BaseModel):
@@ -110,10 +139,23 @@ class EventUpdate(BaseModel):
 
     format: Optional[EventFormat] = None   # 👈 🔥 THIS IS THE MISSING PIECE
 
-    registration_status: Optional[EventRegistrationStatus] = None
+    event_status: Optional[EventStatus] = None
+    registration_status: EventStatus | str | None = None
     results_url: Optional[str] = None
     results: Optional[Dict[str, Any]] = None
     is_published: Optional[bool] = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def map_legacy_status(cls, data: dict):
+        if not isinstance(data, dict):
+            return data
+        if data.get("event_status"):
+            return data
+        legacy = data.get("registration_status")
+        if isinstance(legacy, str):
+            data["event_status"] = LEGACY_STATUS_TO_EVENT_STATUS.get(legacy.lower())
+        return data
 
 
 # ------------------------------------------------------------------
@@ -145,11 +187,31 @@ class EventBase(MongoReadModel):
     classes: List[EventClass] = Field(default_factory=list)
     rules: List[EventRule] = Field(default_factory=list)
 
-    registration_status: EventRegistrationStatus = None
+    event_status: EventStatus = EventStatus.DRAFT
     results_url: Optional[str] = None
     results: Dict[str, Any] = Field(default_factory=dict)
 
     is_published: bool
+
+    @model_validator(mode="before")
+    @classmethod
+    def map_legacy_status(cls, data: dict):
+        if not isinstance(data, dict):
+            return data
+        return _apply_legacy_event_status(data)
+
+    @classmethod
+    def from_mongo(cls, document):
+        raw = document.to_mongo().to_dict()
+        data = {}
+        for key, value in raw.items():
+            if key == "_id":
+                data["id"] = str(value)
+            elif isinstance(value, ObjectId):
+                data[key] = str(value)
+            else:
+                data[key] = value
+        return cls.model_validate(data)
 
     def _as_utc(self, dt: Optional[datetime]) -> Optional[datetime]:
         if dt is None:
@@ -182,10 +244,7 @@ class EventBase(MongoReadModel):
     @computed_field
     @property
     def is_registration_open(self) -> bool:
-        if not self.is_published:
-            return False
-
-        if self.registration_status != EventRegistrationStatus.OPEN:
+        if self.event_status != EventStatus.POSTED:
             return False
 
         now = utcnow()
@@ -197,6 +256,16 @@ class EventBase(MongoReadModel):
                 (open_date is None or open_date <= now)
                 and (close_date is None or close_date >= now)
         )
+
+    @computed_field
+    @property
+    def registration_status(self) -> str:
+        # Backward compatibility for legacy clients during migration.
+        if self.event_status == EventStatus.COMPLETED:
+            return "past"
+        if self.event_status == EventStatus.DRAFT:
+            return "upcoming"
+        return "open" if self.is_registration_open else "closed"
 # ------------------------------------------------------------------
 # Response Wrappers
 # ------------------------------------------------------------------
@@ -210,3 +279,9 @@ class EventListResponse(BaseModel):
 
 class EventResponse(BaseModel):
     event: EventBase
+
+
+class DuplicateEventRequest(BaseModel):
+    name: str
+    start_date: datetime
+    end_date: Optional[datetime] = None

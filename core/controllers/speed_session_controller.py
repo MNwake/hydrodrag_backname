@@ -48,21 +48,75 @@ class SpeedSessionController:
 
         return max(0, int(self.session.duration_seconds - elapsed))
 
-    async def _broadcast(self) -> None:
-        payload = {
-            "session": {
-                "started_at": self.session.started_at if self.session else None,
-                "stopped_at": self.session.stopped_at if self.session else None,
-                "paused_at": self.session.paused_at if self.session else None,
-                "remaining_seconds": self._remaining_seconds(),
-            },
-            "rankings": self.rankings(),
-        }
+    def _class_duration_seconds(self) -> int:
+        try:
+            return self._class_duration()
+        except ValueError:
+            return 300
 
+    def _unscored_entries(self, scored_ids: set[str] | None = None) -> list[dict]:
+        scored = scored_ids or set()
+        unscored: list[dict] = []
+        regs = EventRegistration.objects(event=self.event, class_key=self.class_key).select_related()
+        for reg in regs:
+            reg_id = str(reg.id)
+            if reg_id in scored:
+                continue
+            racer_name = None
+            if getattr(reg, "racer", None):
+                racer = reg.racer
+                first = (getattr(racer, "first_name", "") or "").strip()
+                last = (getattr(racer, "last_name", "") or "").strip()
+                racer_name = f"{first} {last}".strip() or "Racer"
+            unscored.append(
+                {
+                    "registration_id": reg_id,
+                    "racer_name": racer_name,
+                }
+            )
+        return unscored
+
+    def build_ws_payload(self, *, reset: bool = False) -> dict:
+        """Full speed-alley state for WebSocket snapshot and live updates."""
+        duration = self._class_duration_seconds()
+
+        if self.session and not reset:
+            rankings = self.rankings()
+            scored_ids = {r["registration_id"] for r in rankings}
+            duration = self.session.duration_seconds
+            session_payload = {
+                "started_at": self.session.started_at,
+                "stopped_at": self.session.stopped_at,
+                "paused_at": self.session.paused_at,
+                "remaining_seconds": self._remaining_seconds(),
+                "duration_seconds": duration,
+            }
+        else:
+            rankings = []
+            scored_ids = set()
+            session_payload = {
+                "started_at": None,
+                "stopped_at": None,
+                "paused_at": None,
+                "remaining_seconds": duration,
+                "duration_seconds": duration,
+            }
+
+        payload = {
+            "session": session_payload,
+            "rankings": rankings,
+            "unscored": self._unscored_entries(scored_ids),
+            "duration_seconds": duration,
+        }
+        if reset:
+            payload["reset"] = True
+        return payload
+
+    async def _broadcast(self, *, reset: bool = False) -> None:
         await ScoreBroadcaster.broadcast_speed_session_payload(
             event_id=str(self.event.id),
             class_key=self.class_key,
-            payload=payload,
+            payload=self.build_ws_payload(reset=reset),
         )
 
     def session_info(self) -> SpeedSession | None:
@@ -181,12 +235,15 @@ class SpeedSessionController:
                 last = (getattr(racer, "last_name", "") or "").strip()
                 racer_name = f"{first} {last}".strip() or None
 
+            pwc_identifier = (getattr(reg, "pwc_identifier", None) or "").strip() if reg else ""
+
             rankings.append(
                 {
                     "place": ranking.place,
                     "registration_id": ranking.registration_id,
                     "top_speed": ranking.top_speed,
                     "racer_name": racer_name,
+                    "pwc_identifier": pwc_identifier,
                 }
             )
 
@@ -236,7 +293,7 @@ class SpeedSessionController:
         ).delete()
 
         self.session = None
-        await self._broadcast()
+        await self._broadcast(reset=True)
 
     async def set_duration_minutes(self, minutes: int) -> SpeedSession:
         if not self.session:
@@ -260,4 +317,4 @@ class SpeedSessionController:
         if not cls:
             raise ValueError("Invalid class_key")
 
-        return getattr(cls, "speed_session_seconds", 600)
+        return getattr(cls, "speed_session_seconds", 300)

@@ -24,6 +24,18 @@ class RacerPwcRow(BaseModel):
     is_primary: bool
 
 
+class AdminPwcCreate(BaseModel):
+    make: str
+    model: str
+    year: Optional[int] = None
+    engine_size: Optional[str] = None
+    engine_class: Optional[str] = None
+    color: Optional[str] = None
+    registration_number: Optional[str] = None
+    serial_number: Optional[str] = None
+    is_primary: bool = False
+
+
 class AdminRacerCreate(BaseModel):
     """
     Admin-only racer creation payload.
@@ -152,6 +164,40 @@ async def admin_list_racer_pwcs(racer_id: str):
         for p in pwcs
     ]
 
+
+@router.post("/{racer_id}/pwcs", response_model=RacerPwcRow)
+async def admin_create_racer_pwc(racer_id: str, payload: AdminPwcCreate):
+    racer = Racer.objects(id=racer_id).first()
+    if not racer:
+        raise HTTPException(404, "Racer not found")
+
+    make = (payload.make or "").strip()
+    model = (payload.model or "").strip()
+    if not make or not model:
+        raise HTTPException(400, "Make and model are required")
+
+    if payload.is_primary:
+        PWC.objects(racer=racer, is_primary=True).update(is_primary=False)
+
+    pwc = PWC(
+        racer=racer,
+        make=make,
+        model=model,
+        year=payload.year,
+        engine_size=(payload.engine_size or "").strip() or None,
+        engine_class=(payload.engine_class or "").strip() or None,
+        color=(payload.color or "").strip() or None,
+        registration_number=(payload.registration_number or "").strip() or None,
+        serial_number=(payload.serial_number or "").strip() or None,
+        is_primary=bool(payload.is_primary),
+    )
+    pwc.save()
+    return RacerPwcRow(
+        id=str(pwc.id),
+        make=pwc.make,
+        model=pwc.model,
+        is_primary=bool(pwc.is_primary),
+    )
 
 
 @router.get("/{racer_id}/waiver")

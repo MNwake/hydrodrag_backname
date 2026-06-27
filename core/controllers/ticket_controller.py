@@ -2,6 +2,10 @@ from core.models.spectator_ticket import SpectatorTicket
 from core.models.event import Event
 from core.models.racer import Racer
 from core.models.paypal import PayPalCheckout
+from core.services.ticket_attendee import (
+    category_for_mobile_ticket,
+    normalize_admin_attendee_category,
+)
 
 
 class TicketController:
@@ -22,6 +26,7 @@ class TicketController:
         payment: PayPalCheckout | None = None,
         purchaser_email: str | None = None,
     ) -> list[str]:
+        """Mobile/racer checkout path — always spectator category (model default)."""
         created = []
 
         for _ in range(quantity):
@@ -33,6 +38,7 @@ class TicketController:
                 purchaser_phone=purchaser_phone or "",
                 purchaser_email=purchaser_email,
                 ticket_type=ticket_type,
+                attendee_category=category_for_mobile_ticket(),
             )
             ticket.save()
             created.append(ticket.ticket_code)
@@ -48,25 +54,38 @@ class TicketController:
         purchaser_name: str,
         purchaser_phone: str | None = None,
         purchaser_email: str | None = None,
+        attendee_category: str | None = None,
+        event: Event | None = None,
     ) -> list[SpectatorTicket]:
-        """Complimentary spectator tickets (no payment), same purchaser details per ticket."""
+        """Admin-only tickets; attendee_category may be vendor/sponsor/vip."""
         name = purchaser_name.strip()
         phone = (purchaser_phone or "").strip()
         email = (purchaser_email or "").strip() or None
+        category = normalize_admin_attendee_category(attendee_category)
         created: list[SpectatorTicket] = []
         for _ in range(quantity):
             ticket = SpectatorTicket(
-                event=None,
+                event=event,
                 racer=None,
                 payment=None,
                 purchaser_name=name,
                 purchaser_phone=phone,
                 purchaser_email=email,
                 ticket_type=ticket_type,
+                attendee_category=category,
             )
             ticket.save()
             created.append(ticket)
         return created
+
+    @staticmethod
+    def update_admin_attendee_category(
+        ticket: SpectatorTicket, attendee_category: str
+    ) -> SpectatorTicket:
+        """Admin-only: change vendor/sponsor/vip/spectator on an existing ticket."""
+        ticket.attendee_category = normalize_admin_attendee_category(attendee_category)
+        ticket.save()
+        return ticket
 
     @staticmethod
     def resolve_spectator_ticket_recipient_email(ticket: SpectatorTicket) -> str | None:

@@ -56,8 +56,16 @@ class HydroDragsConfigController:
         if not config.waiver:
             config.waiver = WaiverConfig()
 
+        old_content = config.waiver.content
         for field, value in data.items():
             setattr(config.waiver, field, value)
+
+        if "content" in data and data["content"] != old_content:
+            current = config.waiver.version_number or 1
+            config.waiver.version_number = current + 1
+
+        if not config.waiver.version_number:
+            config.waiver.version_number = 1
 
         config.save()
         return config

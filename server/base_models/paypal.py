@@ -1,3 +1,5 @@
+from datetime import timezone
+
 from pydantic import BaseModel, Field, EmailStr
 from typing import List, Dict, Optional
 
@@ -56,21 +58,39 @@ class SpectatorCheckoutCreateRequest(BaseModel):
     purchaser_zip: Optional[str] = None
     spectator_single_day_passes: int = Field(default=0, ge=0, le=50)
     spectator_weekend_passes: int = Field(default=0, ge=0, le=50)
+    event_id: Optional[str] = None
 
 
 
 class PayPalCheckoutRead(MongoReadModel):
     id: str
     paypal_order_id: str
+    checkout_type: Optional[str] = None
 
     event: Optional[EventBase] = None
     racer: Optional[RacerBase] = None
 
+    purchaser_name: Optional[str] = None
+    purchaser_email: Optional[str] = None
+    class_entries: Dict[str, str] = Field(default_factory=dict)
     spectator_single_day_passes: int = 0
     spectator_weekend_passes: int = 0
+    purchase_ihra_membership: bool = False
+    total_amount: float = 0.0
 
     is_captured: bool
     created_at: Optional[str] = None
+    captured_at: Optional[str] = None
+
+    @staticmethod
+    def _utc_iso(dt) -> Optional[str]:
+        if not dt:
+            return None
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        else:
+            dt = dt.astimezone(timezone.utc)
+        return dt.isoformat().replace("+00:00", "Z")
 
     @classmethod
     def from_mongo(cls, document):
@@ -80,6 +100,7 @@ class PayPalCheckoutRead(MongoReadModel):
         return cls(
             id=str(document.id),
             paypal_order_id=document.paypal_order_id,
+            checkout_type=getattr(document, "checkout_type", None),
             event=(
                 EventBase.from_mongo(document.event)
                 if getattr(document, "event", None)
@@ -90,12 +111,16 @@ class PayPalCheckoutRead(MongoReadModel):
                 if getattr(document, "racer", None)
                 else None
             ),
+            purchaser_name=getattr(document, "purchaser_name", None),
+            purchaser_email=getattr(document, "purchaser_email", None),
+            class_entries=dict(getattr(document, "class_entries", None) or {}),
             spectator_single_day_passes=document.spectator_single_day_passes or 0,
             spectator_weekend_passes=document.spectator_weekend_passes or 0,
-            is_captured=document.is_captured,
-            created_at=(
-                document.created_at.isoformat()
-                if getattr(document, "created_at", None)
-                else None
+            purchase_ihra_membership=bool(
+                getattr(document, "purchase_ihra_membership", False)
             ),
+            total_amount=float(getattr(document, "total_amount", 0) or 0),
+            is_captured=document.is_captured,
+            created_at=cls._utc_iso(getattr(document, "created_at", None)),
+            captured_at=cls._utc_iso(getattr(document, "captured_at", None)),
         )

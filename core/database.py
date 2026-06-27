@@ -1,4 +1,5 @@
 import logging
+import uuid
 
 from mongoengine import connect, disconnect
 from mongoengine.connection import get_db
@@ -36,6 +37,56 @@ def _migrate_speed_session_indexes() -> None:
             )
 
     SpeedSession.ensure_indexes()
+
+
+_QR_CODE_INDEX = "qr_code_1"
+
+
+def _migrate_event_registration_qr_codes() -> None:
+    """
+    Legacy rows may have qr_code null/empty. A non-sparse unique index rejects
+    multiple nulls when ensure_indexes runs. Backfill missing codes, then ensure
+    the sparse unique index from EventRegistration meta.
+    """
+    from core.models.registration import EventRegistration
+
+    db = get_db()
+    coll_name = EventRegistration._meta.get("collection", "event_registrations")
+    if coll_name not in db.list_collection_names():
+        EventRegistration.ensure_indexes()
+        return
+
+    coll = db[coll_name]
+    missing = {
+        "$or": [
+            {"qr_code": {"$exists": False}},
+            {"qr_code": None},
+            {"qr_code": ""},
+        ]
+    }
+    for doc in coll.find(missing, projection={"_id": 1}):
+        coll.update_one(
+            {"_id": doc["_id"]},
+            {"$set": {"qr_code": uuid.uuid4().hex}},
+        )
+
+    try:
+        for idx in coll.list_indexes():
+            if idx.get("name") == _QR_CODE_INDEX and not idx.get("sparse"):
+                coll.drop_index(_QR_CODE_INDEX)
+                break
+    except PyMongoError as exc:
+        logging.getLogger(__name__).warning(
+            "Could not drop legacy event_registrations qr_code index: %s", exc
+        )
+
+    EventRegistration.ensure_indexes()
+
+
+def _migrate_racer_membership_index() -> None:
+    from core.models.racer import Racer
+
+    Racer.ensure_indexes()
 
 
 class Database:
@@ -82,3 +133,5 @@ class Database:
 
     def cleanup(self) -> None:
         _migrate_speed_session_indexes()
+        _migrate_event_registration_qr_codes()
+        _migrate_racer_membership_index()

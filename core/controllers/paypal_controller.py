@@ -1,3 +1,5 @@
+from mongoengine import Q
+
 from core.models.paypal import PayPalCheckout
 from utils.paypal_service import PayPalService
 
@@ -13,7 +15,7 @@ class PayPalAdminController:
         qs = PayPalCheckout.objects()
 
         if event_id:
-            qs = qs.filter(event=event_id)
+            qs = qs.filter(Q(event=event_id) | Q(event=None))
 
         if captured is not None:
             qs = qs.filter(is_captured=captured)

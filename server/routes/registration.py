@@ -4,8 +4,8 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from core.models.event import Event
 from core.models.hydrodrags import HydroDragsConfig
-from core.models.pwc import PWC
 from core.models.racer import Racer
+from core.services.racer_pwc_resolver import resolve_racer_pwc_identifier
 from core.models.registration import EventRegistration
 
 from core.controllers.registration_controller import EventRegistrationController
@@ -43,15 +43,16 @@ async def register_for_event(
     if not event:
         raise HTTPException(404, "Event not found")
 
-    pwc = PWC.objects(id=payload.pwc_id, racer=racer).first()
-    if not pwc:
-        raise HTTPException(400, "Invalid PWC")
+    try:
+        pwc_identifier = resolve_racer_pwc_identifier(racer, payload.pwc_id)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
 
     controller = EventRegistrationController(event=event)
 
     regs = await controller.register_for_classes(
         racer=racer,
-        pwc=pwc,
+        pwc_identifier=pwc_identifier,
         class_keys=payload.class_keys,
     )
 

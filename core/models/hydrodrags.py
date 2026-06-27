@@ -4,6 +4,7 @@ from mongoengine import (
     StringField,
     FloatField,
     BooleanField,
+    IntField,
     ListField,
     EmbeddedDocument,
     EmbeddedDocumentField, DateTimeField,
@@ -50,6 +51,7 @@ class NewsItem(EmbeddedDocument):
 class WaiverConfig(EmbeddedDocument):
     title = StringField(default="HydroDrag Waiver")
     version = StringField(required=True, default="2026")
+    version_number = IntField(default=1)
     effective_date = DateTimeField(default=lambda: datetime.now(timezone.utc))
     content = StringField(required=True)
     is_active = BooleanField(default=True)

@@ -1,71 +1,39 @@
 # server/routes/admin/charts.py
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
+from typing import Literal
 
-from core.models.event import Event
-from core.models.racer import Racer
-from core.models.registration import EventRegistration
-
-from core.controllers.chart_controller import ChartController
+from core.controllers.dashboard_controller import DashboardController
+from server.base_models.dashboard import DashboardSummaryResponse
 from utils.dependencies import require_admin_key
-
-# ------------------------------------------------------------------
-# Router
-# ------------------------------------------------------------------
 
 router = APIRouter(
     prefix="/dashboard",
     tags=["Admin Dashboard"],
-    dependencies=[Depends(require_admin_key)]
+    dependencies=[Depends(require_admin_key)],
 )
 
-# ==================================================================
-# DASHBOARD COUNTS
-# ==================================================================
-
-@router.get("/counts")
-async def admin_dashboard_counts():
-    events = Event.objects.count()
-    racers = Racer.objects.count()
-    registrations = EventRegistration.objects.count()
-
-    # Event revenue: sum of registration price where is_paid=True
-    event_revenue_pipeline = [
-        {"$match": {"is_paid": True}},
-        {"$group": {"_id": None, "total": {"$sum": "$price"}}},
-    ]
-    event_revenue_result = list(
-        EventRegistration.objects.aggregate(*event_revenue_pipeline)
-    )
-    event_revenue = (
-        float(event_revenue_result[0]["total"])
-        if event_revenue_result
-        else 0.0
-    )
-
-    # Placeholders for future expansion
-    spectator_revenue = 0.0
-    membership_revenue = 0.0
-
-    return {
-        "events": events,
-        "racers": racers,
-        "registrations": registrations,
-        "event_revenue": event_revenue,
-        "spectator_revenue": spectator_revenue,
-        "membership_revenue": membership_revenue,
-        "dayPasses": 0,
-        "weekendPasses": 0,
-    }
+ScopeQuery = Literal[
+    "auto",
+    "current_event",
+    "upcoming_events",
+    "last_30_days",
+    "season",
+    "all",
+]
 
 
-# ==================================================================
-# DASHBOARD CHARTS
-# ==================================================================
-
-@router.get("/charts")
-async def admin_dashboard_charts():
+@router.get("/summary", response_model=DashboardSummaryResponse)
+async def admin_dashboard_summary(
+    event_id: str | None = Query(None, description="Scope metrics to a single event"),
+    scope: ScopeQuery = Query(
+        "upcoming_events",
+        description="Date/event preset: current_event, upcoming_events, last_30_days, season, all, or auto",
+    ),
+):
     """
-    Returns all chart datasets needed for the admin dashboard.
+    Organizer dashboard: registrations, revenue, passes, payments, and charts
+    for the selected scope. Revenue uses captured PayPal checkout decomposition
+    (not raw registration list prices). Refunds are 0 until refund tracking exists.
     """
-    return ChartController.dashboard_charts()
+    return DashboardController.build_summary(scope=scope, event_id=event_id)

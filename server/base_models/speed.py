@@ -51,6 +51,7 @@ class SpeedRankingItem(BaseModel):
     place: int
     registration_id: str
     top_speed: float
+    pwc_identifier: str = ""
 
 class SpeedRankingWithRacerItem(BaseModel):
     place: int

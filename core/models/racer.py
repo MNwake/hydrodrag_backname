@@ -43,9 +43,16 @@ class Racer(BaseDocument):
     banner_image_updated_at = DateTimeField()
 
     waiver_paths = ListField(StringField())
+    waiver_path = StringField()  # legacy single-path field on older racer documents
     waiver_signed_at = DateTimeField()
 
-    meta = {"collection": "racers"}
+    meta = {
+        "collection": "racers",
+        "strict": False,
+        "indexes": [
+            {"fields": ["membership_number"], "unique": True, "sparse": True},
+        ],
+    }
 
     @property
     def full_name(self) -> str:

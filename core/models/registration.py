@@ -1,4 +1,6 @@
 # core/models/event_registration.py
+import uuid
+
 from mongoengine import StringField, ReferenceField, FloatField, IntField, BooleanField, DateTimeField
 
 from core.models import BaseDocument
@@ -25,18 +27,30 @@ class EventRegistration(BaseDocument):
 
     is_paid = BooleanField(default=False)
 
-    # 🔥 CHANGE HERE
     payment = ReferenceField(
         PayPalCheckout,
         null=True,
         reverse_delete_rule=3,  # NULLIFY if checkout deleted
     )
 
+    registration_source = StringField(
+        choices=("mobile", "admin"),
+        default="mobile",
+    )
+    admin_payment_method = StringField(
+        choices=("paypal", "cash", "check", "complimentary"),
+        null=True,
+    )
+
+    qr_code = StringField(default=lambda: uuid.uuid4().hex)
+    qr_sent_at = DateTimeField(null=True)
+
     meta = {
         "collection": "event_registrations",
         "indexes": [
             ("event", "racer", "class_key"),
-            ("payment",),  # useful for admin queries
+            ("payment",),
+            {"fields": ["qr_code"], "unique": True, "sparse": True},
         ],
     }
 

@@ -1,6 +1,10 @@
+import logging
+
 import httpx
 
 from utils.dependencies import settings
+
+logger = logging.getLogger(__name__)
 
 
 class PayPalService:
@@ -78,14 +82,61 @@ class PayPalService:
         )
         return r.json()
 
+    async def get_order(self, *, order_id: str) -> dict:
+        token = await self._get_access_token()
+        async with httpx.AsyncClient(timeout=self._timeout) as client:
+            response = await client.get(
+                f"{self.base_url}/v2/checkout/orders/{order_id}",
+                headers={
+                    "Authorization": f"Bearer {token}",
+                    "Content-Type": "application/json",
+                },
+            )
+        response.raise_for_status()
+        return response.json()
+
     async def capture_order(self, *, order_id: str) -> dict:
         token = await self._get_access_token()
 
-        r = await self._post_with_retry(
-            url=f"{self.base_url}/v2/checkout/orders/{order_id}/capture",
-            headers={
-                "Authorization": f"Bearer {token}",
-                "Content-Type": "application/json",
-            },
-        )
-        return r.json()
+        try:
+            r = await self._post_with_retry(
+                url=f"{self.base_url}/v2/checkout/orders/{order_id}/capture",
+                headers={
+                    "Authorization": f"Bearer {token}",
+                    "Content-Type": "application/json",
+                },
+            )
+            return r.json()
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code not in (404, 422):
+                raise
+            try:
+                order = await self.get_order(order_id=order_id)
+            except httpx.HTTPStatusError as get_exc:
+                if get_exc.response.status_code == 404:
+                    raise ValueError(
+                        f"PayPal order {order_id} was not found. It may be expired, from a "
+                        "different PayPal account/environment, or never completed. If staff "
+                        "verified payment on the customer's device, approve with "
+                        "staff-verified finalize instead."
+                    ) from exc
+                raise
+            status = order.get("status")
+            if status == "COMPLETED":
+                logger.info(
+                    "PayPal order %s already completed; continuing with order details",
+                    order_id,
+                )
+                return order
+            logger.warning(
+                "PayPal capture rejected order=%s status=%s body=%s",
+                order_id,
+                status,
+                exc.response.text[:500],
+            )
+            if exc.response.status_code == 404:
+                raise ValueError(
+                    f"PayPal order {order_id} cannot be captured (status={status}). "
+                    "If payment was verified manually, use staff-verified finalize."
+                ) from exc
+            raise

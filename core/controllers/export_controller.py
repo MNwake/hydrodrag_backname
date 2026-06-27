@@ -130,19 +130,20 @@ class ExportController:
         if session_started:
             regs = [r for r in regs if r.top_speed is not None]
             regs.sort(key=lambda r: r.top_speed or 0, reverse=True)
-            header_label = "Place"
+            header_label = "PWC #"
         else:
             # No sorting by speed if session not started
             regs.sort(key=lambda r: r.created_at or 0)
-            header_label = "Order"
+            header_label = "PWC #"
 
         # --------------------------------------------------
         # Build table data
         # --------------------------------------------------
         data = [[header_label, "Rider", "Top Speed (mph)"]]
 
-        for idx, r in enumerate(regs, start=1):
+        for r in regs:
             rider_name = r.racer.full_name if r.racer else "Unknown"
+            pwc_label = (r.pwc_identifier or "").strip() or "—"
 
             mph_value = (
                 f"{r.top_speed:.2f}"
@@ -151,7 +152,7 @@ class ExportController:
             )
 
             data.append([
-                idx,
+                pwc_label,
                 rider_name,
                 mph_value,
             ])

@@ -1,3 +1,4 @@
+# Use project name hydrodrags-staging (-p hydrodrags-staging), not "backend".
 services:
   backend:
     build: .
@@ -5,18 +6,29 @@ services:
 
     env_file:
       - .env.staging
+    
+    environment:
+      - ENV=staging
 
     ports:
       - "127.0.0.1:8102:8000"
+
+    depends_on:
+      - mongodb
 
     restart: unless-stopped
 
     volumes:
       - ../assets:/app/assets
 
-    networks:
-      - backend_default
+  mongodb:
+    image: mongo:4.4.18
+    container_name: hydrodrags-mongodb-staging
 
-networks:
-  backend_default:
-    external: true
+    restart: unless-stopped
+
+    volumes:
+      - mongo_data_staging:/data/db
+
+volumes:
+  mongo_data_staging:

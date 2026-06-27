@@ -21,6 +21,16 @@ from utils.logging_config import (
 logger = logging.getLogger("hydrodrags.app")
 
 
+def _cors_headers_for_request(request: Request, settings: Settings) -> dict[str, str]:
+    origin = request.headers.get("origin")
+    if origin and origin in settings.cors_origins:
+        return {
+            "Access-Control-Allow-Origin": origin,
+            "Access-Control-Allow-Credentials": "true",
+        }
+    return {}
+
+
 async def _unhandled_exception_handler(request: Request, exc: Exception) -> Response:
     if isinstance(exc, HTTPException):
         return await http_exception_handler(request, exc)
@@ -31,7 +41,12 @@ async def _unhandled_exception_handler(request: Request, exc: Exception) -> Resp
         "Unhandled exception | path=%s",
         request.url.path,
     )
-    return JSONResponse(status_code=500, content={"detail": "Internal server error"})
+    settings: Settings = request.app.state.app.settings
+    return JSONResponse(
+        status_code=500,
+        content={"detail": "Internal server error"},
+        headers=_cors_headers_for_request(request, settings),
+    )
 
 
 class HydrodragsApp:
@@ -53,6 +68,12 @@ class HydrodragsApp:
         attach_uvicorn_ws_noise_filters()
         logger.info("Starting up HydroDrags API")
         self._db.connect()
+        try:
+            from core.tasks.waiver_session_cleanup import cleanup_waiver_sessions
+
+            cleanup_waiver_sessions()
+        except Exception:
+            logger.exception("Waiver session cleanup on startup failed")
         yield
         logger.info("Shutting down HydroDrags API")
         self._db.disconnect()
@@ -94,11 +115,22 @@ class HydrodragsApp:
         from server.routes.admin import router as admin_router
         from server.routes.user.paypal import router as webhooks_router
         from server.routes.user.paypal_redirects import router as paypal_redirects_router
+        from server.routes.mobile.payments import router as mobile_payments_router
+        from server.routes.mobile.waivers import router as mobile_waivers_router
         from server.routes.hydrodrags import router as hydrodrags_router
         from server.routes.speed import router as speed_router
         from server.routes.ws import router as ws_router
         from fastapi.staticfiles import StaticFiles
+        from starlette.middleware.base import BaseHTTPMiddleware
 
+
+        class BlockPrivateAssetsMiddleware(BaseHTTPMiddleware):
+            async def dispatch(self, request, call_next):
+                if request.url.path.startswith("/assets/private/"):
+                    return JSONResponse(status_code=404, content={"detail": "Not found"})
+                return await call_next(request)
+
+        self._server.add_middleware(BlockPrivateAssetsMiddleware)
 
         self._server.mount(
             "/assets",
@@ -115,6 +147,8 @@ class HydrodragsApp:
         self._server.include_router(admin_router)
         self._server.include_router(webhooks_router)
         self._server.include_router(paypal_redirects_router)
+        self._server.include_router(mobile_payments_router)
+        self._server.include_router(mobile_waivers_router)
         self._server.include_router(hydrodrags_router)
         self._server.include_router(speed_router)
         self._server.include_router(ws_router)

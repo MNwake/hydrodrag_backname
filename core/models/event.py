@@ -87,6 +87,42 @@ class EventFormat(str, Enum):
     TOP_SPEED = "top_speed"
 
 
+class EventStatus(str, Enum):
+    DRAFT = "draft"
+    POSTED = "posted"
+    COMPLETED = "completed"
+
+
+LEGACY_REGISTRATION_STATUS_TO_EVENT_STATUS: dict[str, str] = {
+    "upcoming": EventStatus.POSTED.value,
+    "open": EventStatus.POSTED.value,
+    "closed": EventStatus.POSTED.value,
+    "past": EventStatus.COMPLETED.value,
+}
+
+
+def resolve_event_status(
+    event_status: str | None,
+    registration_status: str | None = None,
+) -> str:
+    """Resolve lifecycle status from new and/or legacy DB fields."""
+    status = (event_status or "").strip().lower()
+    legacy = (registration_status or "").strip().lower()
+    valid = {member.value for member in EventStatus}
+
+    if status in valid:
+        if status == EventStatus.DRAFT.value and legacy in LEGACY_REGISTRATION_STATUS_TO_EVENT_STATUS:
+            mapped = LEGACY_REGISTRATION_STATUS_TO_EVENT_STATUS[legacy]
+            if mapped != EventStatus.DRAFT.value:
+                return mapped
+        return status
+
+    if legacy in LEGACY_REGISTRATION_STATUS_TO_EVENT_STATUS:
+        return LEGACY_REGISTRATION_STATUS_TO_EVENT_STATUS[legacy]
+
+    return EventStatus.DRAFT.value
+
+
 class Event(BaseDocument):
     # Core
     name = StringField(required=True, max_length=200)
@@ -97,6 +133,8 @@ class Event(BaseDocument):
     # Dates
     start_date = DateTimeField(required=True)
     end_date = DateTimeField()
+    published_at = DateTimeField()
+    completed_at = DateTimeField()
     registration_open_date = DateTimeField()
     registration_close_date = DateTimeField()
 
@@ -114,11 +152,12 @@ class Event(BaseDocument):
     pricing = EmbeddedDocumentField(EventPricing, default=EventPricing.default)
     classes = EmbeddedDocumentListField(EventClass)
 
-    # Status
-    registration_status = StringField(
-        choices=("open", "closed", "upcoming", "past"),
-        default="upcoming",
+    # Lifecycle status
+    event_status = StringField(
+        choices=[e.value for e in EventStatus],
+        default=EventStatus.DRAFT.value,
     )
+    registration_status = StringField()  # deprecated; kept for legacy DB documents
 
     # Results
     results_url = StringField()
@@ -132,7 +171,7 @@ class Event(BaseDocument):
         "collection": "events",
         "indexes": [
             "start_date",
-            "registration_status",
+            "event_status",
             "is_published",
         ],
     }
@@ -140,3 +179,7 @@ class Event(BaseDocument):
     @property
     def event_format(self) -> EventFormat:
         return EventFormat(self.format)
+
+    @property
+    def effective_event_status(self) -> str:
+        return resolve_event_status(self.event_status, self.registration_status)

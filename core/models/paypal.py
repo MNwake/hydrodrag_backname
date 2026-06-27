@@ -1,12 +1,12 @@
-# core/models/paypal_checkout.py
-# core/models/paypal_checkout.py
 from mongoengine import (
     ReferenceField,
     StringField,
     BooleanField,
     IntField,
     DateTimeField,
-    DictField, FloatField,
+    DictField,
+    FloatField,
+    ListField,
 )
 from core.models import BaseDocument
 from core.models.event import Event
@@ -15,9 +15,24 @@ from core.models.racer import Racer
 
 class PayPalCheckout(BaseDocument):
     paypal_order_id = StringField(required=True, unique=True)
+    payment_id = StringField(null=True, unique=True, sparse=True)
+    status = StringField(null=True)
+    status_history = ListField(DictField(), default=list)
+    payment_type = StringField(null=True)  # registration | spectator | free_registration
+    completed_at = DateTimeField(null=True)
+    capture_at = DateTimeField(null=True)
+    expires_at = DateTimeField(null=True)
+    recovery_metadata = DictField(null=True)
+    checkout_type = StringField(null=True)  # shirt, spectator, registration
     # Optional linkage
     event = ReferenceField(Event, null=True)
     racer = ReferenceField(Racer, null=True)
+
+    # Shirt checkout (admin portal)
+    shirt_size = StringField(null=True)
+    shirt_quantity = IntField(null=True)
+    shirt_unit_price = FloatField(null=True)
+    shirt_notes = StringField(null=True)
 
     # Spectator-only purchaser info
     purchaser_name = StringField(null=True)
@@ -31,6 +46,7 @@ class PayPalCheckout(BaseDocument):
     # Spectator tickets
     spectator_single_day_passes = IntField(default=0)
     spectator_weekend_passes = IntField(default=0)
+    spectator_attendee_category = StringField(null=True)
 
     # Add-ons
     purchase_ihra_membership = BooleanField(default=False)
@@ -48,6 +64,15 @@ class PayPalCheckout(BaseDocument):
         "collection": "paypal_checkouts",
         "indexes": [
             "paypal_order_id",
+            "payment_id",
             ("is_captured", "capture_processing"),
+            ("event", "racer", "status"),
         ],
     }
+
+    def effective_status(self) -> str:
+        if self.status:
+            return self.status
+        if self.is_captured:
+            return "completed"
+        return "pending"

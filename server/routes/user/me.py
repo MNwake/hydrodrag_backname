@@ -9,6 +9,7 @@ from core.models.spectator_ticket import SpectatorTicket
 from server.base_models.pwc import UpdatePWCRequest
 from server.base_models.racer import RacerBase
 from server.base_models.registration import EventRegistrationClientBase
+from server.base_models.signed_waiver import SignedWaiverSummary
 from server.base_models.tickets import SpectatorTicketBase
 from utils.dependencies import get_current_racer
 
@@ -50,14 +51,15 @@ async def delete_profile_image(
     return
 
 
-@router.post("/waiver", response_model=RacerBase)
+@router.post("/waiver", response_model=RacerBase, deprecated=True)
 async def upload_waiver(
         file: UploadFile = File(...),
         racer: Racer = Depends(get_current_racer),
 ):
-    controller = RacerController(racer)
-    updated = await controller.upload_waiver(file)
-    return RacerBase.from_mongo(updated)
+    raise HTTPException(
+        status_code=410,
+        detail="Per-racer waiver upload is deprecated. Complete the event-specific waiver in the registration flow.",
+    )
 
 
 class AddPWCRequest(BaseModel):
@@ -97,6 +99,29 @@ async def get_my_registrations(
 
     return [EventRegistrationClientBase.from_mongo(r) for r in registrations]
 
+
+@router.get("/events/{event_id}/waiver", response_model=SignedWaiverSummary | None)
+async def get_my_event_waiver(
+    event_id: str,
+    racer: Racer = Depends(get_current_racer),
+):
+    from core.models.event import Event
+    from core.services.waiver_service import get_signed_event_waiver
+
+    event = Event.objects(id=event_id).first()
+    if not event:
+        raise HTTPException(status_code=404, detail="Event not found")
+    signed = get_signed_event_waiver(event, racer)
+    if not signed:
+        return None
+    return SignedWaiverSummary(
+        id=str(signed.id),
+        event_id=signed.event_id,
+        event_name=signed.event_name,
+        signed_at_utc=signed.signed_at_utc,
+        waiver_version=signed.waiver_version,
+        typed_legal_name=signed.typed_legal_name,
+    )
 
 
 @router.patch("/pwc/{pwc_id}", response_model=RacerBase)

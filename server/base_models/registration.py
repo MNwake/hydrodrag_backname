@@ -5,6 +5,10 @@ from pydantic import BaseModel, computed_field
 
 from server.base_models import MongoReadModel
 from server.base_models.event import EventBase
+from core.models.hydrodrags import HydroDragsConfig
+from core.services.dashboard_metrics import PricingConfig
+from core.services.registration_payment_status import resolve_registration_payment_info
+from core.services.waiver_service import has_signed_event_waiver
 from server.base_models.paypal import PayPalCheckoutRead
 from server.base_models.racer import RacerBase
 
@@ -32,7 +36,9 @@ class EventRegistrationBase(MongoReadModel):
     @computed_field
     @property
     def has_valid_waiver(self) -> bool:
-        return bool(self.racer_model and self.racer_model.has_valid_waiver)
+        if self.racer_model and self.event:
+            return has_signed_event_waiver(self.event, self.racer_model.id)
+        return False
 
     @computed_field
     @property
@@ -100,10 +106,20 @@ class EventRegistrationAdminBase(MongoReadModel):
     event: EventBase
     payment: Optional[PayPalCheckoutRead] = None
 
+    payment_status: str = "pending"
+    payment_status_label: str = "Pending"
+    amount_collected: float = 0.0
+    list_price: float = 0.0
+    discount_applied: float = 0.0
+    promo_code: Optional[str] = None
+    registration_source: str = "mobile"
+    admin_payment_method: Optional[str] = None
+    qr_code: Optional[str] = None
+
     @computed_field
     @property
     def has_valid_waiver(self) -> bool:
-        return bool(self.racer and self.racer.has_valid_waiver)
+        return has_signed_event_waiver(self.event, self.racer)
 
     @computed_field
     @property
@@ -122,6 +138,17 @@ class EventRegistrationAdminBase(MongoReadModel):
 
     @classmethod
     def from_mongo(cls, document):
+        config_doc = HydroDragsConfig.get()
+        pricing = PricingConfig(
+            ihra_membership_price=float(config_doc.ihra_membership_price or 0),
+            spectator_single_day_price=float(
+                config_doc.spectator_single_day_price or 0
+            ),
+            spectator_weekend_price=float(config_doc.spectator_weekend_price or 0),
+        )
+        pay_info = resolve_registration_payment_info(
+            document, config=pricing, event=getattr(document, "event", None)
+        )
         return cls(
             id=str(document.id),
             pwc_identifier=document.pwc_identifier,
@@ -140,7 +167,40 @@ class EventRegistrationAdminBase(MongoReadModel):
                 if getattr(document, "payment", None)
                 else None
             ),
+            payment_status=pay_info.payment_status,
+            payment_status_label=pay_info.payment_status_label,
+            amount_collected=pay_info.amount_collected,
+            list_price=pay_info.list_price,
+            discount_applied=pay_info.discount_applied,
+            promo_code=pay_info.promo_code,
+            registration_source=str(
+                getattr(document, "registration_source", None) or "mobile"
+            ),
+            admin_payment_method=getattr(document, "admin_payment_method", None),
+            qr_code=getattr(document, "qr_code", None),
         )
+
+
+class AdminCreateRegistrationRequest(BaseModel):
+    event_id: str
+    racer_id: str
+    pwc_id: str
+    class_keys: List[str]
+    payment_method: str = "complimentary"  # paypal | cash | check | complimentary
+    mark_paid: bool = True
+    promo_code: Optional[str] = None
+    notes: Optional[str] = None
+    send_qr_email: bool = True
+
+
+class AdminTransferRegistrationRequest(BaseModel):
+    """Move a registration to a different racer (same payment/QR preserved)."""
+
+    racer_id: str
+    pwc_id: str
+    event_id: Optional[str] = None
+    class_key: Optional[str] = None
+    send_qr_email: bool = False
 
 
 # ==========================================================
@@ -190,7 +250,7 @@ class EventRegistrationClientBase(MongoReadModel):
     @computed_field
     @property
     def has_valid_waiver(self) -> bool:
-        return self.racer.has_valid_waiver
+        return has_signed_event_waiver(self.event, self.racer)
 
     @computed_field
     @property

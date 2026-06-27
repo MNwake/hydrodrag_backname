@@ -6,7 +6,6 @@ from fastapi.encoders import jsonable_encoder
 from core.controllers.score_broadcaster import ws_manager
 from core.controllers.speed_session_controller import SpeedSessionController
 from core.models.event import Event, EventFormat
-from core.models.registration import EventRegistration
 
 router = APIRouter(prefix="/ws", tags=["WebSockets"])
 logger = logging.getLogger(__name__)
@@ -27,39 +26,8 @@ async def _send_initial_snapshot(websocket: WebSocket, event_id: str) -> None:
         for cls in event.classes or []:
             class_key = cls.key
             controller = SpeedSessionController(event=event, class_key=class_key)
-            session = controller.session_info()
-            rankings = controller.rankings()
-
-            scored_registration_ids = {r.get("registration_id") for r in rankings}
-            regs = EventRegistration.objects(event=event, class_key=class_key).select_related()
-            unscored = []
-            for reg in regs:
-                reg_id = str(reg.id)
-                if reg_id in scored_registration_ids:
-                    continue
-                first = (getattr(reg.racer, "first_name", "") or "").strip()
-                last = (getattr(reg.racer, "last_name", "") or "").strip()
-                racer_name = f"{first} {last}".strip() or "Racer"
-                unscored.append(
-                    {
-                        "registration_id": reg_id,
-                        "racer_name": racer_name,
-                    }
-                )
-
-            speed_sessions.append(
-                {
-                    "class_key": class_key,
-                    "session": {
-                        "started_at": session.started_at if session else None,
-                        "stopped_at": session.stopped_at if session else None,
-                        "paused_at": session.paused_at if session else None,
-                        "remaining_seconds": controller._remaining_seconds() if session else None,
-                    },
-                    "rankings": rankings,
-                    "unscored": unscored,
-                }
-            )
+            class_payload = controller.build_ws_payload()
+            speed_sessions.append({"class_key": class_key, **class_payload})
 
         payload["speed_sessions"] = speed_sessions
 

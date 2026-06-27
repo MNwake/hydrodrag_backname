@@ -32,12 +32,22 @@ class EmailService:
     # QR Ticket Generator
     # ======================================================
 
+    def _category_display(self, attendee_category: str | None) -> str:
+        labels = {
+            "spectator": "Spectator Pass",
+            "vendor": "Vendor Pass",
+            "sponsor": "Sponsor Pass",
+            "vip": "VIP Pass",
+        }
+        return labels.get((attendee_category or "spectator").lower(), "Pass")
+
     def _generate_ticket_image(
         self,
         *,
         ticket_code: str,
         ticket_type: str,
         purchaser_name: str,
+        attendee_category: str | None = None,
     ) -> bytes:
         """
         Generates a styled PNG ticket with embedded QR code.
@@ -61,7 +71,10 @@ class EmailService:
 
         # Header
         draw.text((40, 40), "HydroDrags", fill="#FFFFFF", font=title_font)
-        draw.text((40, 120), ticket_type.replace("_", " ").title(), fill="#00E0B8", font=body_font)
+        type_label = self._category_display(attendee_category)
+        if ticket_type:
+            type_label = f"{type_label} — {ticket_type.replace('_', ' ').title()}"
+        draw.text((40, 120), type_label, fill="#00E0B8", font=body_font)
 
         # Purchaser
         draw.text((40, 170), f"Name: {purchaser_name}", fill="#CCCCCC", font=body_font)
@@ -257,6 +270,7 @@ Please bring your QR code to the event.
                 ticket_code=t["ticket_code"],
                 ticket_type=t["ticket_type"],
                 purchaser_name=purchaser_name,
+                attendee_category=t.get("attendee_category"),
             )
 
             msg.add_attachment(
@@ -266,6 +280,65 @@ Please bring your QR code to the event.
                 filename=f"HydroDrags-Ticket-{t['ticket_code']}.png",
             )
 
+        self._send(msg)
+
+    async def send_racer_registration_qr(
+        self,
+        *,
+        to_email: EmailStr,
+        racer_name: str,
+        event_name: str,
+        class_name: str,
+        qr_code: str,
+        for_resend: bool = False,
+    ) -> None:
+        msg = EmailMessage()
+        msg["From"] = f"{self._from_name} <{self._from_email}>"
+        msg["To"] = to_email
+        msg["Reply-To"] = self._from_email
+        msg["Subject"] = (
+            "Your HydroDrags racer QR code (resent)"
+            if for_resend
+            else "Your HydroDrags racer registration QR code"
+        )
+        msg["Date"] = formatdate(localtime=True)
+        msg["Message-ID"] = make_msgid()
+
+        intro = (
+            "We're resending your racer check-in QR code below."
+            if for_resend
+            else "Your racer registration is confirmed. Your check-in QR code is attached."
+        )
+        msg.set_content(
+            f"""
+Hello {racer_name},
+
+{intro}
+
+Event: {event_name}
+Class: {class_name}
+QR code: {qr_code}
+
+Please bring this QR code to the event.
+
+— HydroDrags
+"""
+        )
+
+        qr = qrcode.QRCode(version=None, box_size=8, border=2)
+        qr.add_data(qr_code)
+        qr.make(fit=True)
+        qr_img = qr.make_image(fill_color="black", back_color="white")
+        buffer = io.BytesIO()
+        qr_img.save(buffer, format="PNG")
+        buffer.seek(0)
+
+        msg.add_attachment(
+            buffer.read(),
+            maintype="image",
+            subtype="png",
+            filename=f"HydroDrags-Racer-{qr_code[:8]}.png",
+        )
         self._send(msg)
 
     # ======================================================

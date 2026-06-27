@@ -11,10 +11,27 @@ from core.models.pwc import PWC
 from core.models.racer import Racer
 from core.models.spectator_ticket import SpectatorTicket
 from utils.dependencies import settings
+from core.services.membership_number_service import ensure_membership_number
+from core.services.racer_qr_service import ensure_qr_code, send_racer_qr_email
+from core.services.waiver_service import require_signed_waiver_for_payment
 from utils.email_service import EmailService
 from utils import utcnow
 
 logger = logging.getLogger(__name__)
+
+
+def _paypal_capture_amount(capture: dict, *, fallback: float | None = None) -> float:
+    try:
+        units = capture.get("purchase_units") or []
+        payments = (units[0].get("payments") or {}) if units else {}
+        captures = payments.get("captures") or []
+        if captures:
+            return float(captures[0]["amount"]["value"])
+    except (KeyError, IndexError, TypeError, ValueError):
+        pass
+    if fallback is not None:
+        return float(fallback)
+    return 0.0
 
 
 class EventRegistrationController:
@@ -54,11 +71,19 @@ class EventRegistrationController:
         self,
         *,
         racer: Racer,
-        pwc: PWC,
         class_keys: list[str],
+        pwc: PWC | None = None,
+        pwc_identifier: str | None = None,
     ) -> list[EventRegistration]:
         if not self.event:
             raise ValueError("Event is required")
+
+        if pwc is not None:
+            ident = str(pwc.id)
+        elif pwc_identifier and str(pwc_identifier).strip():
+            ident = str(pwc_identifier).strip()
+        else:
+            raise ValueError("PWC is required")
 
         created = []
         class_map = {c.key: c for c in self.event.classes if c.is_active}
@@ -80,7 +105,7 @@ class EventRegistrationController:
             reg = EventRegistration(
                 event=self.event,
                 racer=racer,
-                pwc=pwc,
+                pwc_identifier=ident,
                 class_key=event_class.key,
                 class_name=event_class.name,
                 price=event_class.price,
@@ -111,6 +136,131 @@ class EventRegistrationController:
             losses__gt=0,
         ).update(losses=0)
 
+    def compute_registration_pricing(
+        self,
+        *,
+        class_entries_map: dict[str, str],
+        spectator_single_day_passes: int = 0,
+        spectator_weekend_passes: int = 0,
+        purchase_ihra_membership: bool = False,
+        promo_code: Optional[str] = None,
+    ) -> dict:
+        """Return server-authoritative pricing breakdown without creating a checkout."""
+        if not self.event:
+            raise ValueError("Event is required")
+
+        config = HydroDragsConfig.get()
+        class_map = {c.key: c for c in self.event.classes if c.is_active}
+
+        line_items: list[dict] = []
+        class_prices: list[float] = []
+        valid_entries: dict[str, str] = {}
+
+        for class_key, pwc_id in class_entries_map.items():
+            event_class = class_map.get(class_key)
+            if not event_class:
+                continue
+            price = float(event_class.price)
+            class_prices.append(price)
+            valid_entries[class_key] = pwc_id
+            line_items.append(
+                {
+                    "type": "class",
+                    "label": event_class.name,
+                    "class_key": class_key,
+                    "amount": price,
+                }
+            )
+
+        class_total = sum(class_prices)
+        discount = 0.0
+        applied_promo = None
+
+        if promo_code:
+            normalized = promo_code.strip().upper()
+            promo = next(
+                (
+                    p
+                    for p in (config.promo_codes or [])
+                    if p.code.upper() == normalized and p.is_active
+                ),
+                None,
+            )
+            if promo and class_prices:
+                applied_promo = promo.code
+                if promo.type == "single_class":
+                    discount = min(class_prices)
+                    line_items.append(
+                        {
+                            "type": "discount",
+                            "label": f"Promo {promo.code} (single class)",
+                            "amount": -discount,
+                        }
+                    )
+                elif promo.type == "all_classes":
+                    discount = class_total
+                    line_items.append(
+                        {
+                            "type": "discount",
+                            "label": f"Promo {promo.code} (all classes)",
+                            "amount": -discount,
+                        }
+                    )
+
+        subtotal = class_total
+        total = class_total - discount
+
+        if purchase_ihra_membership:
+            ihra_price = float(config.ihra_membership_price)
+            line_items.append(
+                {"type": "ihra_membership", "label": "IHRA Membership", "amount": ihra_price}
+            )
+            total += ihra_price
+
+        if spectator_single_day_passes:
+            day_price = float(config.spectator_single_day_price)
+            amount = spectator_single_day_passes * day_price
+            line_items.append(
+                {
+                    "type": "spectator_single_day",
+                    "label": "Spectator single day pass",
+                    "quantity": spectator_single_day_passes,
+                    "unit_price": day_price,
+                    "amount": amount,
+                }
+            )
+            total += amount
+
+        if spectator_weekend_passes:
+            weekend_price = float(config.spectator_weekend_price)
+            amount = spectator_weekend_passes * weekend_price
+            line_items.append(
+                {
+                    "type": "spectator_weekend",
+                    "label": "Spectator weekend pass",
+                    "quantity": spectator_weekend_passes,
+                    "unit_price": weekend_price,
+                    "amount": amount,
+                }
+            )
+            total += amount
+
+        total = max(0.0, round(total, 2))
+        discount = round(discount, 2)
+
+        return {
+            "line_items": line_items,
+            "subtotal": round(subtotal, 2),
+            "discount_amount": discount,
+            "total_amount": total,
+            "promo_code": applied_promo,
+            "promo_valid": applied_promo is not None if promo_code else None,
+            "spectator_single_day_price": float(config.spectator_single_day_price),
+            "spectator_weekend_price": float(config.spectator_weekend_price),
+            "currency": "USD",
+            "valid_class_entries": valid_entries,
+        }
+
     async def create_paypal_checkout(
             self,
             *,
@@ -127,6 +277,8 @@ class EventRegistrationController:
 
         if not self.event:
             raise ValueError("Event is required")
+
+        require_signed_waiver_for_payment(self.event, racer)
 
         config = HydroDragsConfig.get()
         class_map = {c.key: c for c in self.event.classes if c.is_active}
@@ -225,13 +377,13 @@ class EventRegistrationController:
 
                 reg.is_paid = True
                 reg.payment = free_checkout
+                ensure_qr_code(reg)
                 reg.save()
                 registrations_written += 1
 
             if free_checkout.purchase_ihra_membership:
                 racer.membership_purchased_at = free_checkout.created_at
-                racer.membership_number = racer.membership_number or f"IHRA-{racer.id}"
-                racer.save()
+                ensure_membership_number(racer)
 
             TicketController.create_spectator_tickets(
                 event=self.event,
@@ -252,6 +404,11 @@ class EventRegistrationController:
                 racer=racer,
                 payment=free_checkout,
             )
+
+            for reg in EventRegistration.objects(
+                event=self.event, racer=racer, payment=free_checkout
+            ):
+                await send_racer_qr_email(reg, settings=settings)
 
             return {
                 "success": True,
@@ -364,8 +521,24 @@ class EventRegistrationController:
         checkout = locked_checkout
 
         try:
-            # 1️⃣ Capture with PayPal
-            capture = await paypal_service.capture_order(order_id=paypal_order_id)
+            # 1️⃣ Capture with PayPal (idempotent if PayPal already completed)
+            try:
+                capture = await paypal_service.capture_order(order_id=paypal_order_id)
+            except Exception as exc:
+                logger.warning(
+                    "PayPal capture failed order=%s error=%s",
+                    paypal_order_id,
+                    exc,
+                )
+                return {
+                    "success": False,
+                    "paypal_order_id": paypal_order_id,
+                    "error": (
+                        "Payment could not be captured. "
+                        "Finish approval in PayPal, then try again."
+                    ),
+                }
+
             status_ = capture.get("status")
 
             if status_ != "COMPLETED":
@@ -373,6 +546,7 @@ class EventRegistrationController:
                     "success": False,
                     "paypal_order_id": paypal_order_id,
                     "paypal_status": status_,
+                    "error": "PayPal payment is not completed yet",
                     "raw": capture,
                 }
 
@@ -403,14 +577,14 @@ class EventRegistrationController:
 
                 reg.is_paid = True
                 reg.payment = checkout  # 🔥 IMPORTANT FIX
+                ensure_qr_code(reg)
                 reg.save()
                 registrations_written += 1
 
             # 3️⃣ IHRA Membership (FIXED)
             if checkout.purchase_ihra_membership:
                 racer.membership_purchased_at = checkout.created_at
-                racer.membership_number = racer.membership_number or f"IHRA-{racer.id}"
-                racer.save()
+                ensure_membership_number(racer)
 
             # 4️⃣ Spectator Tickets (REFactored)
             TicketController.create_spectator_tickets(
@@ -446,7 +620,10 @@ class EventRegistrationController:
                     to_email=racer.email,
                     purchaser_name=racer.full_name,
                     paypal_order_id=paypal_order_id,
-                    amount=float(capture["purchase_units"][0]["payments"]["captures"][0]["amount"]["value"]),
+                    amount=_paypal_capture_amount(
+                        capture,
+                        fallback=float(checkout.total_amount or 0),
+                    ),
                     tickets=[
                         {
                             "ticket_code": t.ticket_code,
@@ -462,6 +639,11 @@ class EventRegistrationController:
                     racer.id,
                     exc,
                 )
+
+            for reg in EventRegistration.objects(
+                event=self.event, racer=racer, payment=checkout
+            ):
+                await send_racer_qr_email(reg, settings=settings)
 
             return {
                 "success": True,

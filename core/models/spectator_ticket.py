@@ -13,6 +13,10 @@ import uuid
 
 from utils import utcnow
 
+# Mobile app always creates tickets with default category "spectator".
+# vendor / sponsor / vip are set only via admin portal APIs.
+DEFAULT_ATTENDEE_CATEGORY = "spectator"
+
 
 class SpectatorTicket(BaseDocument):
     event = ReferenceField(Event, null=True)
@@ -36,6 +40,11 @@ class SpectatorTicket(BaseDocument):
         required=True,
     )
 
+    attendee_category = StringField(
+        choices=("spectator", "vendor", "sponsor", "vip"),
+        default=DEFAULT_ATTENDEE_CATEGORY,
+    )
+
     is_used = BooleanField(default=False)
     used_at = DateTimeField(null=True)
 
@@ -50,6 +59,7 @@ class SpectatorTicket(BaseDocument):
         "collection": "spectator_tickets",
         "indexes": [
             "ticket_code",
+            "attendee_category",
             ("event", "is_used"),
             ("purchaser_phone", "event"),
             ("payment",),

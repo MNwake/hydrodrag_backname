@@ -3,6 +3,7 @@ from typing import Literal, Optional
 
 from pydantic import BaseModel, EmailStr, Field, model_validator
 
+from core.services.ticket_attendee import read_attendee_category
 from server.base_models import MongoReadModel
 from server.base_models.event import EventBase
 from server.base_models.paypal import PayPalCheckoutRead
@@ -24,6 +25,7 @@ class SpectatorTicketBase(MongoReadModel):
 
     ticket_code: str
     ticket_type: str  # "single_day" | "weekend"
+    attendee_category: str = "spectator"  # spectator | vendor | sponsor | vip
 
     is_used: bool
     used_at: Optional[datetime]
@@ -35,6 +37,7 @@ class SpectatorTicketBase(MongoReadModel):
 
         return data.model_copy(
             update={
+                "attendee_category": read_attendee_category(document),
                 "event": (
                     str(document.event.id)
                     if getattr(document, "event", None)
@@ -85,7 +88,7 @@ class SpectatorTicketAdminBase(SpectatorTicketBase):
 
 
 class AdminCreateSpectatorTicketRequest(BaseModel):
-    """Admin-issued complimentary spectator tickets (no purchase)."""
+    """Admin-issued complimentary tickets (no purchase). Category is admin-only."""
 
     ticket_type: Literal["single_day", "weekend"]
     quantity: int = Field(default=1, ge=1, le=50)
@@ -93,12 +96,20 @@ class AdminCreateSpectatorTicketRequest(BaseModel):
     purchaser_phone: Optional[str] = Field(default=None, max_length=50)
     purchaser_email: Optional[EmailStr] = None
     send_email: bool = True
+    attendee_category: Literal["spectator", "vendor", "sponsor", "vip"] = "spectator"
+    event_id: Optional[str] = None
 
     @model_validator(mode="after")
     def require_email_when_sending(self):
         if self.send_email and not self.purchaser_email:
             raise ValueError("purchaser_email is required when send_email is true")
         return self
+
+
+class AdminUpdateTicketCategoryRequest(BaseModel):
+    """Admin-only: change attendee category on an existing ticket."""
+
+    attendee_category: Literal["spectator", "vendor", "sponsor", "vip"]
 
 
 class AdminCreateSpectatorTicketResponse(BaseModel):

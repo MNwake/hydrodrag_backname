@@ -28,6 +28,8 @@ class Matchup(EmbeddedDocument):
     bracket = StringField(choices=["W", "L", "C"], required=True)  # Winner / Loser / Championship
     seed_a = IntField(required=True)
     seed_b = IntField(null=True)
+    # True = solo row is a fair bye (auto-advance). False + racer_b null = awaiting opponent (L).
+    is_bye = BooleanField(default=False)
 
 
 

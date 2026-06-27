@@ -13,6 +13,11 @@ router = APIRouter(
 )
 
 
+def _ensure_event_mutable(event: Event) -> None:
+    if getattr(event, "event_status", None) == "completed":
+        raise HTTPException(409, "Completed events are read-only")
+
+
 @router.get(
     "/events/{event_id}/matchups",
     response_model=list[RoundBase],
@@ -41,6 +46,7 @@ async def admin_create_round(event_id: str, payload: RoundCreate):
     event = Event.objects(id=event_id).first()
     if not event:
         raise HTTPException(404, "Event not found")
+    _ensure_event_mutable(event)
 
     round_obj = await TournamentService.create_round_auto(
         event=event,
@@ -66,13 +72,24 @@ async def admin_record_matchup_winner(
     matchup_id: str,
     payload: dict,
 ):
+    event = Event.objects(id=event_id).first()
+    if not event:
+        raise HTTPException(404, "Event not found")
+    _ensure_event_mutable(event)
     round_obj = Round.objects(id=round_id, event=event_id).first()
     if not round_obj:
         raise HTTPException(404, "Round not found")
 
     controller = RoundController(round_obj)
 
-    matchup = await controller.set_winner(matchup_id, payload["winner"])
+    winner_id = payload.get("winner")
+    if not winner_id:
+        raise HTTPException(400, "Missing winner in request body")
+
+    try:
+        matchup = await controller.set_winner(matchup_id, winner_id)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
 
     return MatchupBase.from_mongo(matchup)
 
@@ -86,13 +103,20 @@ async def admin_undo_matchup_winner(
     round_id: str,
     matchup_id: str,
 ):
+    event = Event.objects(id=event_id).first()
+    if not event:
+        raise HTTPException(404, "Event not found")
+    _ensure_event_mutable(event)
     round_obj = Round.objects(id=round_id, event=event_id).first()
     if not round_obj:
         raise HTTPException(404, "Round not found")
 
     controller = RoundController(round_obj)
 
-    matchup = await controller.clear_winner(matchup_id)
+    try:
+        matchup = await controller.clear_winner(matchup_id)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
 
     return MatchupBase.from_mongo(matchup)
 
@@ -105,6 +129,7 @@ async def admin_reset_class(event_id: str, class_key: str):
     event = Event.objects(id=event_id).first()
     if not event:
         raise HTTPException(404, "Event not found")
+    _ensure_event_mutable(event)
 
     await TournamentService.reset_class(
         event=event,
@@ -122,6 +147,10 @@ async def admin_update_matchup(
     matchup_id: str,
     payload: dict,
 ):
+    event = Event.objects(id=event_id).first()
+    if not event:
+        raise HTTPException(404, "Event not found")
+    _ensure_event_mutable(event)
     round_obj = Round.objects(id=round_id, event=event_id).first()
     if not round_obj:
         raise HTTPException(404, "Round not found")
@@ -130,7 +159,10 @@ async def admin_update_matchup(
 
     try:
         matchup = await controller.update_matchup(matchup_id, payload)
-    except ValueError:
-        raise HTTPException(404, "Matchup not found")
+    except ValueError as exc:
+        msg = str(exc)
+        if msg == "Matchup not found":
+            raise HTTPException(404, msg) from exc
+        raise HTTPException(400, msg) from exc
 
     return MatchupBase.from_mongo(matchup)
