@@ -5,7 +5,7 @@ from core.models.event import Event
 from core.models.paypal import PayPalCheckout
 from core.models.racer import Racer
 
-SHIRT_SIZES = ("S", "M", "L", "XL", "2XL")
+SHIRT_SIZES = ("XS", "S", "M", "L", "XL", "2XL", "3XL")
 
 
 class ShirtOrder(BaseDocument):

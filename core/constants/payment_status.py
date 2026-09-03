@@ -24,6 +24,7 @@ class PaymentStatus(StrEnum):
     FAILED = "failed"
     CANCELED = "canceled"
     EXPIRED = "expired"
+    ABANDONED = "abandoned"
 
 
 TERMINAL_STATUSES = frozenset(
@@ -32,6 +33,16 @@ TERMINAL_STATUSES = frozenset(
         PaymentStatus.FAILED,
         PaymentStatus.CANCELED,
         PaymentStatus.EXPIRED,
+        PaymentStatus.ABANDONED,
+    }
+)
+
+# Local statuses where PayPal may still be processing; never mark abandoned.
+NON_ABANDONABLE_LOCAL_STATUSES = frozenset(
+    {
+        PaymentStatus.CAPTURE_PENDING,
+        PaymentStatus.CAPTURED,
+        PaymentStatus.APPROVED,
     }
 )
 

@@ -33,6 +33,7 @@ class Settings(BaseSettings):
     paypal_secret: str = Field(min_length=1)
     paypal_webhook_id: str | None = None
     payment_checkout_expiry_minutes: int = 30
+    paypal_checkout_abandon_timeout_minutes: int = 60
     mobile_paypal_return_url: str = "com.koesterventures.hydrodrags://paypalpay"
 
     server_version: str = "2.4.1"

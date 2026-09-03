@@ -17,6 +17,11 @@ venv.bak/
 # Environment variables
 .env
 .env.production
+.env.development
+.env.test
+.env.local
+.env.staging
+
 
 # =========================
 # Packaging / Build

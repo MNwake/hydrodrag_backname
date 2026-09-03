@@ -94,17 +94,19 @@ class AuthController:
         if not racer:
             raise ValueError("Invalid code")
 
-        auth_code = AuthCode.objects(
-            racer=racer,
-            code=code,
-            used_at=None,
-        ).first()
+        # Apple review bypass (same as verify_code)
+        if not (email == "apple-review@hydrodrags.com" and code == "123456"):
+            auth_code = AuthCode.objects(
+                racer=racer,
+                code=code,
+                used_at=None,
+            ).first()
 
-        if not auth_code or auth_code.is_expired:
-            raise ValueError("Invalid or expired code")
+            if not auth_code or auth_code.is_expired:
+                raise ValueError("Invalid or expired code")
 
-        auth_code.used_at = utcnow()
-        auth_code.save()
+            auth_code.used_at = utcnow()
+            auth_code.save()
 
         # 🔥 Delete refresh tokens
         AuthRefreshToken.objects(racer=racer).delete()

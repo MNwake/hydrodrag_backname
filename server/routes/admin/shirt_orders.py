@@ -9,6 +9,9 @@ from core.models.event import Event
 from core.models.paypal import PayPalCheckout
 from core.models.racer import Racer
 from core.models.shirt_order import SHIRT_SIZES, ShirtOrder
+from core.services.paypal_checkout_reconciliation_service import (
+    is_actionable_pending_checkout,
+)
 from core.services.shirt_checkout_service import ShirtCheckoutService
 from core.services.shirt_order_service import summarize_shirt_orders
 from utils.dependencies import require_admin_key, settings
@@ -212,6 +215,8 @@ async def list_pending_shirt_checkouts(event_id: str | None = Query(None)):
         qs = qs.filter(event=event_id)
     rows = []
     for c in qs.order_by("-created_at"):
+        if not is_actionable_pending_checkout(c):
+            continue
         rows.append(
             ShirtPayPalPendingRead(
                 paypal_order_id=c.paypal_order_id,

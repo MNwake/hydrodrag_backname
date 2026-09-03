@@ -7,6 +7,9 @@ from core.controllers.ticket_controller import TicketController
 from core.models.paypal import PayPalCheckout
 from core.models.spectator_ticket import SpectatorTicket
 from core.services.paypal_admin_capture_service import admin_capture_checkout
+from core.services.paypal_checkout_reconciliation_service import (
+    is_actionable_pending_checkout,
+)
 from core.services.spectator_checkout_service import SpectatorCheckoutService
 from core.services.ticket_attendee import read_attendee_category
 from core.models.event import Event
@@ -102,6 +105,8 @@ async def list_pending_spectator_checkouts(event_id: str | None = Query(None)):
         qs = qs.filter(Q(event=event_id) | Q(event=None))
     rows = []
     for c in qs.order_by("-created_at"):
+        if not is_actionable_pending_checkout(c):
+            continue
         ct = getattr(c, "checkout_type", None) or ""
         rows.append(
             SpectatorPayPalPendingRead(

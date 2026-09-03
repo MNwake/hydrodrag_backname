@@ -16,6 +16,9 @@ from core.services.racer_pwc_resolver import resolve_racer_pwc_identifier
 from core.services.admin_registration_checkout_service import (
     AdminRegistrationCheckoutService,
 )
+from core.services.paypal_checkout_reconciliation_service import (
+    is_actionable_pending_checkout,
+)
 from core.services.admin_registration_transfer_service import (
     transfer_event_registration,
 )
@@ -131,6 +134,8 @@ async def admin_list_pending_registration_checkouts(
 
     rows: list[AdminRegistrationPayPalPending] = []
     for c in qs.order_by("-created_at"):
+        if not is_actionable_pending_checkout(c):
+            continue
         racer = getattr(c, "racer", None)
         event = getattr(c, "event", None)
         racer_name = None

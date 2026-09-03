@@ -74,6 +74,14 @@ class HydrodragsApp:
             cleanup_waiver_sessions()
         except Exception:
             logger.exception("Waiver session cleanup on startup failed")
+        try:
+            from core.tasks.paypal_checkout_reconciliation import (
+                run_paypal_checkout_reconciliation,
+            )
+
+            run_paypal_checkout_reconciliation()
+        except Exception:
+            logger.exception("PayPal checkout reconciliation on startup failed")
         yield
         logger.info("Shutting down HydroDrags API")
         self._db.disconnect()

@@ -79,6 +79,7 @@ class PayPalCheckoutRead(MongoReadModel):
     total_amount: float = 0.0
 
     is_captured: bool
+    status: Optional[str] = None
     created_at: Optional[str] = None
     captured_at: Optional[str] = None
 
@@ -121,6 +122,7 @@ class PayPalCheckoutRead(MongoReadModel):
             ),
             total_amount=float(getattr(document, "total_amount", 0) or 0),
             is_captured=document.is_captured,
+            status=getattr(document, "status", None),
             created_at=cls._utc_iso(getattr(document, "created_at", None)),
             captured_at=cls._utc_iso(getattr(document, "captured_at", None)),
         )
