@@ -1,6 +1,6 @@
 import os
 
-from fastapi import APIRouter, UploadFile, Depends, File, HTTPException
+from fastapi import APIRouter, UploadFile, Depends, File, HTTPException, Query
 from pydantic import BaseModel
 
 from core.controllers.racer_controller import RacerController
@@ -128,12 +128,13 @@ async def get_my_event_waiver(
 async def update_pwc(
     pwc_id: str,
     payload: UpdatePWCRequest,
+    index: int | None = Query(default=None),
     racer: Racer = Depends(get_current_racer),
 ):
     controller = RacerController(racer)
 
     try:
-        updated = await controller.update_pwc(pwc_id, payload.new_name)
+        updated = await controller.update_pwc(pwc_id, payload.new_name, index=index)
         return RacerBase.from_mongo(updated)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
@@ -143,12 +144,13 @@ async def update_pwc(
 @router.delete("/pwc/{pwc_id}", response_model=RacerBase)
 async def delete_pwc(
     pwc_id: str,
+    index: int | None = Query(default=None),
     racer: Racer = Depends(get_current_racer),
 ):
     controller = RacerController(racer)
 
     try:
-        updated = await controller.delete_pwc(pwc_id)
+        updated = await controller.delete_pwc(pwc_id, index=index)
         return RacerBase.from_mongo(updated)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))

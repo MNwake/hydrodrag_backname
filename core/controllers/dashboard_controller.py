@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import Literal
 
+from mongoengine.errors import DoesNotExist, FieldDoesNotExist
+
 from core.models.event import Event
 from core.models.hydrodrags import HydroDragsConfig
 from core.models.paypal import PayPalCheckout
@@ -86,6 +88,14 @@ def _event_ref(event: Event | None) -> DashboardEventRef | None:
         end_date=event.end_date,
         event_status=event.effective_event_status,
     )
+
+
+def _safe_ref(doc, field: str):
+    """Dereference a ReferenceField, or None if the target document is gone."""
+    try:
+        return getattr(doc, field, None)
+    except (DoesNotExist, FieldDoesNotExist):
+        return None
 
 
 def _racer_display_name(racer) -> str:
@@ -348,18 +358,18 @@ class DashboardController:
                 DashboardRecentRegistration(
                     id=str(r.id),
                     created_at=r.created_at,
-                    racer_name=_racer_display_name(r.racer),
+                    racer_name=_racer_display_name(_safe_ref(r, "racer")),
                     class_name=r.class_name,
-                    event_name=r.event.name if r.event else "—",
+                    event_name=(event.name if (event := _safe_ref(r, "event")) else "—"),
                     is_paid=bool(r.is_paid),
                     payment_status=resolve_registration_payment_info(
-                        r, config=pricing, event=r.event
+                        r, config=pricing, event=event
                     ).payment_status,
                     payment_status_label=resolve_registration_payment_info(
-                        r, config=pricing, event=r.event
+                        r, config=pricing, event=event
                     ).payment_status_label,
                     amount_collected=resolve_registration_payment_info(
-                        r, config=pricing, event=r.event
+                        r, config=pricing, event=event
                     ).amount_collected,
                 )
                 for r in recent_regs
@@ -372,10 +382,14 @@ class DashboardController:
                     captured_at=c.captured_at,
                     total_amount=float(c.total_amount or 0),
                     is_captured=bool(c.is_captured),
-                    event_name=c.event.name if getattr(c, "event", None) else None,
-                    racer_name=_racer_display_name(c.racer)
-                    if getattr(c, "racer", None)
-                    else None,
+                    event_name=(
+                        event.name if (event := _safe_ref(c, "event")) else None
+                    ),
+                    racer_name=(
+                        _racer_display_name(racer)
+                        if (racer := _safe_ref(c, "racer"))
+                        else None
+                    ),
                     purchaser_name=getattr(c, "purchaser_name", None),
                 )
                 for c in recent_payments_sorted

@@ -1,5 +1,7 @@
 """Immutable event-scoped waiver Evidence Package (created only on successful sign)."""
 
+import logging
+
 from mongoengine import (
     BooleanField,
     DateTimeField,
@@ -9,9 +11,15 @@ from mongoengine import (
     StringField,
 )
 
+from pymongo.errors import OperationFailure
+
 from core.models import BaseDocument
 from core.models.event import Event
 from core.models.racer import Racer
+
+logger = logging.getLogger(__name__)
+
+SIGNED_WAIVER_EVENT_RACER_INDEX = "event_1_racer_1"
 
 
 class SignedWaiver(BaseDocument):
@@ -80,3 +88,18 @@ class SignedWaiver(BaseDocument):
             "superseded_at",
         ],
     }
+
+
+def repair_signed_waiver_indexes() -> None:
+    """Recreate event+racer index when Mongo already has that name with other options."""
+    try:
+        SignedWaiver.ensure_indexes()
+    except OperationFailure as exc:
+        if exc.code != 85 or SIGNED_WAIVER_EVENT_RACER_INDEX not in str(exc):
+            raise
+        logger.warning(
+            "Dropping conflicting signed_waivers index %s",
+            SIGNED_WAIVER_EVENT_RACER_INDEX,
+        )
+        SignedWaiver._get_collection().drop_index(SIGNED_WAIVER_EVENT_RACER_INDEX)
+        SignedWaiver.ensure_indexes()

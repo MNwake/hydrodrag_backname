@@ -10,14 +10,30 @@ from core.models.round import Round
 from core.models.speed_session import SpeedSession
 
 
-def _matchup_loser(matchup) -> EventRegistration | None:
-    if not matchup.winner or not matchup.racer_b:
+def _stored_ref_id(owner, field: str) -> str | None:
+    """Read a reference id without loading the target document.
+
+    Dereferencing ``matchup.winner`` raises DoesNotExist when the registration
+    was deleted and the matchup still points at it.
+    """
+    raw = getattr(owner, "_data", {}).get(field)
+    if raw is None:
         return None
-    winner_id = str(matchup.winner.id)
-    if matchup.racer_a and str(matchup.racer_a.id) != winner_id:
-        return matchup.racer_a
-    if matchup.racer_b and str(matchup.racer_b.id) != winner_id:
-        return matchup.racer_b
+    ref_id = getattr(raw, "id", None)
+    if ref_id is None:
+        ref_id = raw
+    return str(ref_id)
+
+
+def _matchup_loser_id(matchup, winner_id: str) -> str | None:
+    racer_b_id = _stored_ref_id(matchup, "racer_b")
+    if not racer_b_id:
+        return None
+    racer_a_id = _stored_ref_id(matchup, "racer_a")
+    if racer_a_id and racer_a_id != winner_id:
+        return racer_a_id
+    if racer_b_id != winner_id:
+        return racer_b_id
     return None
 
 
@@ -128,14 +144,13 @@ def rebuild_event_results(event: Event) -> int:
     for round_doc in Round.objects(event=event):
         round_number = int(round_doc.round_number or 0)
         for matchup in round_doc.matchups or []:
-            if not matchup.winner:
+            winner_id = _stored_ref_id(matchup, "winner")
+            if not winner_id:
                 continue
-            winner_id = str(matchup.winner.id)
             win_counts[winner_id] += 1
             rounds_completed[winner_id] += 1
-            loser = _matchup_loser(matchup)
-            if loser:
-                loser_id = str(loser.id)
+            loser_id = _matchup_loser_id(matchup, winner_id)
+            if loser_id:
                 loss_counts[loser_id] += 1
                 rounds_completed[loser_id] += 1
                 last_loss_round[loser_id] = max(last_loss_round[loser_id], round_number)

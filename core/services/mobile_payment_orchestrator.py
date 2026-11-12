@@ -46,6 +46,15 @@ def _iso(dt) -> str | None:
     return dt.isoformat()
 
 
+def _checkout_matches_pricing(checkout: PayPalCheckout, pricing: dict) -> bool:
+    """Reuse an open checkout only when the promo set and amount are unchanged."""
+    stored_promo = (getattr(checkout, "promo_code", None) or "").strip()
+    quoted_promo = (pricing.get("promo_code") or "").strip()
+    stored_total = round(float(getattr(checkout, "total_amount", 0) or 0), 2)
+    quoted_total = round(float(pricing.get("total_amount") or 0), 2)
+    return stored_promo == quoted_promo and stored_total == quoted_total
+
+
 def _pricing_payload(pricing: dict) -> dict:
     return {
         "line_items": pricing.get("line_items") or [],
@@ -53,6 +62,8 @@ def _pricing_payload(pricing: dict) -> dict:
         "discount_amount": pricing.get("discount_amount", 0.0),
         "total_amount": pricing.get("total_amount", 0.0),
         "promo_code": pricing.get("promo_code"),
+        "promo_codes": pricing.get("promo_codes") or [],
+        "promo_error": pricing.get("promo_error"),
         "promo_valid": pricing.get("promo_valid"),
         "spectator_single_day_price": pricing.get("spectator_single_day_price"),
         "spectator_weekend_price": pricing.get("spectator_weekend_price"),
@@ -222,6 +233,7 @@ class MobilePaymentOrchestrator:
         spectator_weekend_passes: int = 0,
         purchase_ihra_membership: bool = False,
         promo_code: str | None = None,
+        promo_codes: list[str] | None = None,
     ) -> dict:
         controller = EventRegistrationController(event=event)
         pricing = controller.compute_registration_pricing(
@@ -230,6 +242,7 @@ class MobilePaymentOrchestrator:
             spectator_weekend_passes=spectator_weekend_passes,
             purchase_ihra_membership=purchase_ihra_membership,
             promo_code=promo_code,
+            promo_codes=promo_codes,
         )
         return {"payment_type": "registration", "pricing": _pricing_payload(pricing)}
 
@@ -255,21 +268,10 @@ class MobilePaymentOrchestrator:
         spectator_weekend_passes: int = 0,
         purchase_ihra_membership: bool = False,
         promo_code: str | None = None,
+        promo_codes: list[str] | None = None,
         paypal_service: PayPalService | None = None,
     ) -> dict:
         require_signed_waiver_for_payment(event, racer)
-        existing = _find_active_registration_checkout(event, racer)
-        if existing and existing.payment_id:
-            controller = EventRegistrationController(event=event)
-            pricing = controller.compute_registration_pricing(
-                class_entries_map=class_entries_map,
-                spectator_single_day_passes=spectator_single_day_passes,
-                spectator_weekend_passes=spectator_weekend_passes,
-                purchase_ihra_membership=purchase_ihra_membership,
-                promo_code=promo_code,
-            )
-            return _start_response(existing, pricing, extra={"existing_checkout": True})
-
         controller = EventRegistrationController(event=event)
         pricing = controller.compute_registration_pricing(
             class_entries_map=class_entries_map,
@@ -277,7 +279,16 @@ class MobilePaymentOrchestrator:
             spectator_weekend_passes=spectator_weekend_passes,
             purchase_ihra_membership=purchase_ihra_membership,
             promo_code=promo_code,
+            promo_codes=promo_codes,
         )
+        existing = _find_active_registration_checkout(event, racer)
+        if (
+            existing
+            and existing.payment_id
+            and _checkout_matches_pricing(existing, pricing)
+        ):
+            return _start_response(existing, pricing, extra={"existing_checkout": True})
+
         paypal = paypal_service or PayPalService()
 
         result = await controller.create_paypal_checkout(
@@ -287,6 +298,7 @@ class MobilePaymentOrchestrator:
             spectator_weekend_passes=spectator_weekend_passes,
             purchase_ihra_membership=purchase_ihra_membership,
             promo_code=promo_code,
+            promo_codes=promo_codes,
             paypal_service=paypal,
             return_url=MOBILE_RETURN_URL(),
             cancel_url=MOBILE_CANCEL_URL(),

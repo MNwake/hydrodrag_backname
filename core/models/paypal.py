@@ -15,7 +15,9 @@ from core.models.racer import Racer
 
 class PayPalCheckout(BaseDocument):
     paypal_order_id = StringField(required=True, unique=True)
-    payment_id = StringField(null=True, unique=True, sparse=True)
+    # Optional. Uniqueness is a partial index so explicit nulls (admin, comp,
+    # and other checkouts with no PayPal payment) do not collide.
+    payment_id = StringField(null=True)
     status = StringField(null=True)
     status_history = ListField(DictField(), default=list)
     payment_type = StringField(null=True)  # registration | spectator | free_registration
@@ -54,6 +56,7 @@ class PayPalCheckout(BaseDocument):
     billing_zip = StringField(null=True)
     promo_code = StringField(null=True)
     discount_applied = FloatField(default=0.0)
+    membership_discount = FloatField(default=0.0)
     total_amount = FloatField(required=True)
 
     is_captured = BooleanField(default=False)
@@ -64,7 +67,11 @@ class PayPalCheckout(BaseDocument):
         "collection": "paypal_checkouts",
         "indexes": [
             "paypal_order_id",
-            "payment_id",
+            {
+                "fields": ["payment_id"],
+                "unique": True,
+                "partialFilterExpression": {"payment_id": {"$type": "string"}},
+            },
             ("is_captured", "capture_processing"),
             ("event", "racer", "status"),
         ],

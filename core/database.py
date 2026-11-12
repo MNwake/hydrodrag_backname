@@ -83,6 +83,47 @@ def _migrate_event_registration_qr_codes() -> None:
     EventRegistration.ensure_indexes()
 
 
+def payment_id_index_needs_replace(index: dict) -> bool:
+    """True when a payment_id index still rejects multiple nulls."""
+    key = dict(index.get("key") or {})
+    if key != {"payment_id": 1}:
+        return False
+    partial = index.get("partialFilterExpression") or {}
+    type_spec = partial.get("payment_id") if isinstance(partial, dict) else None
+    type_value = type_spec.get("$type") if isinstance(type_spec, dict) else None
+    return not (
+        index.get("unique") is True
+        and type_value in ("string", 2)
+        and not index.get("sparse")
+    )
+
+
+def _migrate_paypal_checkout_payment_id_index() -> None:
+    """
+    MongoEngine writes a missing payment_id as null. A unique index, sparse or
+    not, stores that null, so the second checkout without a PayPal payment
+    raises E11000. Replace it with a partial unique index on string ids.
+    """
+    from core.models.paypal import PayPalCheckout
+
+    db = get_db()
+    coll_name = PayPalCheckout._meta.get("collection", "paypal_checkouts")
+    if coll_name in db.list_collection_names():
+        coll = db[coll_name]
+        try:
+            for idx in coll.list_indexes():
+                if not payment_id_index_needs_replace(idx):
+                    continue
+                coll.drop_index(idx["name"])
+                break
+        except PyMongoError as exc:
+            logging.getLogger(__name__).warning(
+                "Could not replace paypal_checkouts payment_id index: %s", exc
+            )
+
+    PayPalCheckout.ensure_indexes()
+
+
 def _migrate_racer_membership_index() -> None:
     from core.models.racer import Racer
 
@@ -134,4 +175,5 @@ class Database:
     def cleanup(self) -> None:
         _migrate_speed_session_indexes()
         _migrate_event_registration_qr_codes()
+        _migrate_paypal_checkout_payment_id_index()
         _migrate_racer_membership_index()

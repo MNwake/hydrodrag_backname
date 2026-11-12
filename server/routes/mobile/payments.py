@@ -44,6 +44,7 @@ async def quote_payment(payload: MobileQuoteRequest):
                 spectator_weekend_passes=payload.spectator_weekend_passes,
                 purchase_ihra_membership=payload.purchase_ihra_membership,
                 promo_code=payload.promo_code,
+                promo_codes=payload.promo_codes,
             )
         if payment_type == "spectator":
             return MobilePaymentOrchestrator.quote_spectator(
@@ -79,6 +80,7 @@ async def start_payment(
                 spectator_weekend_passes=reg_payload.spectator_weekend_passes,
                 purchase_ihra_membership=reg_payload.purchase_ihra_membership,
                 promo_code=reg_payload.promo_code,
+                promo_codes=reg_payload.promo_codes,
                 paypal_service=PayPalService(),
             )
             return MobileStartResponse.model_validate(result)

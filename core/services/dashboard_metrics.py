@@ -207,6 +207,7 @@ def decompose_checkout_revenue(
     class_prices: Mapping[str, float],
     config: PricingConfig,
     is_captured: bool = True,
+    membership_discount: float = 0.0,
 ) -> RevenueBreakdown:
     """
     Split checkout into event / spectator / membership portions
@@ -223,6 +224,9 @@ def decompose_checkout_revenue(
 
     membership_portion = (
         float(config.ihra_membership_price) if purchase_ihra_membership else 0.0
+    )
+    membership_portion = max(
+        0.0, round(membership_portion - float(membership_discount or 0), 2)
     )
     spectator_portion = round(
         (spectator_single_day_passes or 0)
@@ -255,6 +259,9 @@ def checkout_to_decompose_kwargs(
         ),
         "class_prices": class_prices,
         "is_captured": bool(getattr(checkout, "is_captured", False)),
+        "membership_discount": float(
+            getattr(checkout, "membership_discount", 0) or 0
+        ),
     }
 
 
@@ -277,7 +284,7 @@ def aggregate_revenue(
             totals.gross += amount
             totals.discounts_given += float(
                 getattr(checkout, "discount_applied", 0) or 0
-            )
+            ) + float(getattr(checkout, "membership_discount", 0) or 0)
             event_id = None
             ev = getattr(checkout, "event", None)
             if ev is not None:

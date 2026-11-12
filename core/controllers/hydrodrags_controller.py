@@ -5,6 +5,7 @@ from fastapi import UploadFile
 
 from core.models.hydrodrags import (
     HydroDragsConfig,
+    PromoCode,
     Sponsor,
     SocialLink,
     SpanishContent, NewsItem, WaiverConfig, RuleCategory,
@@ -46,6 +47,11 @@ class HydroDragsConfigController:
                 [RuleCategory.from_payload(r) for r in rules_data]
                 if rules_data else []
             )
+
+        if "promo_codes" in data and data["promo_codes"] is not None:
+            self.config.promo_codes = [
+                PromoCode(**promo) for promo in data["promo_codes"]
+            ]
 
         self.config.save()
         return self.config

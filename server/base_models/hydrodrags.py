@@ -45,7 +45,7 @@ class WaiverBase(BaseModel):
 
 class PromoCodeBase(BaseModel):
     code: str
-    type: str  # "single_class" | "all_classes"
+    type: str  # "single_class" | "all_classes" | "ihra_membership"
     is_active: bool = True
 
 
@@ -94,7 +94,7 @@ class NewsItemUpdate(BaseModel):
 
 class PromoCodeCreate(BaseModel):
     code: str
-    type: str  # "single_class" | "all_classes"
+    type: str  # "single_class" | "all_classes" | "ihra_membership"
     is_active: bool = True
 
 

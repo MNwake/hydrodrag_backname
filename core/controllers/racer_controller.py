@@ -101,10 +101,7 @@ class RacerController:
         if not pwc_id:
             raise ValueError("PWC ID cannot be empty")
 
-        if self.model.pwc_id and pwc_id in self.model.pwc_id:
-            raise ValueError(f"PWC ID '{pwc_id}' already added")
-
-        # initialize list if missing
+        # The same race number may be used on more than one ski.
         if not self.model.pwc_id:
             self.model.pwc_id = []
 
@@ -124,7 +121,24 @@ class RacerController:
 
 
 
-    async def update_pwc(self, pwc_id: str, new_name: str) -> Racer:
+    def _pwc_slot(self, pwc_id: str, index: int | None) -> int:
+        """Return the list slot for this number.
+
+        When index is set, that slot must still hold pwc_id so a stale index
+        cannot overwrite a different ski. Without an index, the first match is
+        used so older clients keep working.
+        """
+        entries = self.model.pwc_id or []
+        if index is not None:
+            if index < 0 or index >= len(entries) or entries[index] != pwc_id:
+                raise ValueError(f"PWC ID '{pwc_id}' not found")
+            return index
+
+        if pwc_id not in entries:
+            raise ValueError(f"PWC ID '{pwc_id}' not found")
+        return entries.index(pwc_id)
+
+    async def update_pwc(self, pwc_id: str, new_name: str, index: int | None = None) -> Racer:
         pwc_id = pwc_id.strip()
         new_name = " ".join(new_name.strip().split())
 
@@ -134,29 +148,20 @@ class RacerController:
         if not new_name:
             raise ValueError("New PWC name cannot be empty")
 
-        if not self.model.pwc_id or pwc_id not in self.model.pwc_id:
-            raise ValueError(f"PWC ID '{pwc_id}' not found")
-
-        # Prevent duplicates
-        if new_name in self.model.pwc_id:
-            raise ValueError(f"PWC name '{new_name}' already exists")
-
-        index = self.model.pwc_id.index(pwc_id)
-        self.model.pwc_id[index] = new_name
+        slot = self._pwc_slot(pwc_id, index)
+        self.model.pwc_id[slot] = new_name
 
         self.model.save()
         return self.model
 
-    async def delete_pwc(self, pwc_id: str) -> Racer:
+    async def delete_pwc(self, pwc_id: str, index: int | None = None) -> Racer:
         pwc_id = " ".join(pwc_id.strip().split())
 
         if not pwc_id:
             raise ValueError("PWC ID cannot be empty")
 
-        if not self.model.pwc_id or pwc_id not in self.model.pwc_id:
-            raise ValueError(f"PWC ID '{pwc_id}' not found")
-
-        self.model.pwc_id.remove(pwc_id)
+        slot = self._pwc_slot(pwc_id, index)
+        del self.model.pwc_id[slot]
 
         self.model.save()
         return self.model

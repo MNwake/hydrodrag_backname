@@ -89,6 +89,65 @@ def _bye_count(event: Event, class_key: str, reg: EventRegistration, bracket: st
     return count
 
 
+LaneCounts = dict[str, tuple[int, int]]
+
+
+def _lane_counts_from_matchups(matchups) -> LaneCounts:
+    """(lane 1, lane 2) runs per registration id; racer_a is lane 1, racer_b is lane 2."""
+    counts: dict[str, list[int]] = {}
+    for m in matchups:
+        if m.winner is None or m.racer_a is None or m.racer_b is None:
+            continue
+        counts.setdefault(str(m.racer_a.id), [0, 0])[0] += 1
+        counts.setdefault(str(m.racer_b.id), [0, 0])[1] += 1
+    return {rid: (c[0], c[1]) for rid, c in counts.items()}
+
+
+def _lane_counts(*, event: Event, class_key: str) -> LaneCounts:
+    rounds = Round.objects(event=event, class_key=class_key).only("matchups")
+    return _lane_counts_from_matchups(m for r in rounds for m in r.matchups)
+
+
+def _lane_balance(counts: LaneCounts, reg: EventRegistration) -> int:
+    lane_1, lane_2 = counts.get(str(reg.id), (0, 0))
+    return lane_1 - lane_2
+
+
+def _order_lanes(
+    a: EventRegistration,
+    b: EventRegistration,
+    *,
+    counts: LaneCounts,
+    existing: Optional[Matchup] = None,
+) -> tuple[EventRegistration, EventRegistration]:
+    """
+    Return (lane 1, lane 2). The racer with more lane-1 runs (net of lane 2) takes lane 2.
+    Ties keep an existing row's order for the same pair so rebuilds don't flip lanes.
+    """
+    same_pair = (
+        existing is not None
+        and existing.racer_a is not None
+        and existing.racer_b is not None
+        and {str(existing.racer_a.id), str(existing.racer_b.id)} == {str(a.id), str(b.id)}
+    )
+    existing_order = (a, b)
+    if same_pair and str(existing.racer_a.id) != str(a.id):
+        existing_order = (b, a)
+
+    if same_pair and existing.winner is not None:
+        return existing_order
+
+    bal_a = _lane_balance(counts, a)
+    bal_b = _lane_balance(counts, b)
+    if bal_a > bal_b:
+        return b, a
+    if bal_a < bal_b:
+        return a, b
+    if same_pair:
+        return existing_order
+    return (a, b) if random.random() < 0.5 else (b, a)
+
+
 def _bye_count_for_fairness(event: Event, class_key: str, reg: EventRegistration) -> int:
     """True byes across W and L — rotate byes so W-bye recipients are deprioritized in L."""
     return _bye_count(event, class_key, reg, "W") + _bye_count(event, class_key, reg, "L")
@@ -295,12 +354,14 @@ def _get_or_create_round(*, event: Event, class_key: str, round_number: int) -> 
     ).save()
 
 
-def _championship_matchup(ra: EventRegistration, rb: EventRegistration) -> Matchup:
-    a, b = ra, rb
-    if a.losses > b.losses:
-        a, b = b, a
-    elif a.losses == b.losses and str(a.id) > str(b.id):
-        a, b = b, a
+def _championship_matchup(
+    ra: EventRegistration,
+    rb: EventRegistration,
+    *,
+    lane_counts: LaneCounts,
+    existing: Optional[Matchup] = None,
+) -> Matchup:
+    a, b = _order_lanes(ra, rb, counts=lane_counts, existing=existing)
     return Matchup(
         racer_a=a,
         racer_b=b,
@@ -455,8 +516,13 @@ def _append_slot_matchup(
     bracket: str,
     seed_i: int,
     slot_is_bye: bool,
+    lane_counts: Optional[LaneCounts] = None,
 ) -> int:
     existing_m = existing[slot] if slot < len(existing) else None
+    if racer_b is not None and lane_counts is not None:
+        racer_a, racer_b = _order_lanes(
+            racer_a, racer_b, counts=lane_counts, existing=existing_m
+        )
     if existing_m:
         existing_m.racer_a = racer_a
         existing_m.racer_b = racer_b
@@ -491,6 +557,7 @@ def _build_slots_from_ordered_advancers(
     bracket: str,
     prev_round: Round | None,
     prev_matchup_count: int,
+    lane_counts: Optional[LaneCounts] = None,
 ) -> list[Matchup]:
     """
     Pair advancers in list order into the same number of slots as the prior round.
@@ -526,6 +593,7 @@ def _build_slots_from_ordered_advancers(
             bracket=bracket,
             seed_i=seed_i,
             slot_is_bye=slot_is_bye,
+            lane_counts=lane_counts,
         )
     return result
 
@@ -543,6 +611,12 @@ def _build_incremental_column(
     """Rebuild a bracket column from prior-round feeders (racer_a always set)."""
     if not prev_matchups:
         return []
+
+    lane_counts = (
+        _lane_counts(event=event, class_key=class_key)
+        if event is not None and class_key
+        else None
+    )
 
     # Prior column fully decided: keep feeder alignment only when the natural (last)
     # feeder can take the bye; otherwise reorder so someone without a bye gets it.
@@ -574,6 +648,7 @@ def _build_incremental_column(
                     bracket=bracket,
                     prev_round=prev_round,
                     prev_matchup_count=len(prev_matchups),
+                    lane_counts=lane_counts,
                 )
 
     slot_count = (len(prev_matchups) + 1) // 2
@@ -629,6 +704,7 @@ def _build_incremental_column(
             bracket=bracket,
             seed_i=seed_i,
             slot_is_bye=slot_is_bye,
+            lane_counts=lane_counts,
         )
 
     return result
@@ -837,10 +913,12 @@ def _rebuild_losers_for_round(round_obj: Round) -> None:
             event=event, class_key=class_key, regs=u, bracket="L"
         )
     seed_i = _next_seed(round_obj.matchups)
+    lane_counts = _lane_counts(event=event, class_key=class_key)
 
     while len(u) >= 2:
         a, b = u.pop(0), u.pop(0)
         reused = _pop_reusable_l_row()
+        a, b = _order_lanes(a, b, counts=lane_counts, existing=reused)
         if reused:
             reused.racer_a = a
             reused.racer_b = b
@@ -958,6 +1036,7 @@ def _reconcile_round_presence(
     if len(active) < 2:
         return
 
+    lane_counts: Optional[LaneCounts] = None
     for reg in active:
         bracket = "W" if reg.losses == 0 else "L"
         placed = _racer_ids_in_bracket_column(round_obj, bracket)
@@ -980,7 +1059,11 @@ def _reconcile_round_presence(
             None,
         )
         if open_half:
-            open_half.racer_b = reg
+            if lane_counts is None:
+                lane_counts = _lane_counts(event=event, class_key=class_key)
+            open_half.racer_a, open_half.racer_b = _order_lanes(
+                open_half.racer_a, reg, counts=lane_counts
+            )
             open_half.is_bye = False
         elif _solo_bye_count(column, bracket) == 0:
             seed = _next_seed(round_obj.matchups)
@@ -1054,12 +1137,11 @@ async def _ensure_championship_round(*, event: Event, class_key: str) -> None:
     if mode == "championship":
         if len(undefeated) != 1 or len(one_loss) != 1:
             return
-        matchup = _championship_matchup(undefeated[0], one_loss[0])
+        finalist_a, finalist_b = undefeated[0], one_loss[0]
     else:
         if len(one_loss) != 2:
             return
-        a, b = sorted(one_loss, key=lambda r: str(r.id))
-        matchup = _championship_matchup(a, b)
+        finalist_a, finalist_b = sorted(one_loss, key=lambda r: str(r.id))
 
     target_number = _championship_target_round_number(event=event, class_key=class_key, mode=mode)
 
@@ -1079,6 +1161,12 @@ async def _ensure_championship_round(*, event: Event, class_key: str) -> None:
     keep_l = [m for m in l if m.racer_b is not None or m.winner is not None]
     decided_c = [m for m in c if m.winner is not None]
     open_c = next((m for m in c if m.bracket == "C" and m.winner is None), None)
+    matchup = _championship_matchup(
+        finalist_a,
+        finalist_b,
+        lane_counts=_lane_counts(event=event, class_key=class_key),
+        existing=open_c,
+    )
 
     if open_c:
         open_c.racer_a = matchup.racer_a
@@ -1330,7 +1418,23 @@ class RoundController:
             if reg and matchup.racer_a and str(reg.id) == str(matchup.racer_a.id):
                 raise ValueError("Cannot assign the same registration to both slots")
             _validate_bracket(reg)
-            matchup.racer_b = reg
+            fills_pending = (
+                reg is not None
+                and matchup.racer_b is None
+                and matchup.racer_a is not None
+                and matchup.winner is None
+                and "racer_a" not in updates
+            )
+            if fills_pending:
+                matchup.racer_a, matchup.racer_b = _order_lanes(
+                    matchup.racer_a,
+                    reg,
+                    counts=_lane_counts(
+                        event=self.round.event, class_key=self.round.class_key
+                    ),
+                )
+            else:
+                matchup.racer_b = reg
             if reg is not None:
                 matchup.is_bye = False
                 if updates.get("seed_b") is not None:

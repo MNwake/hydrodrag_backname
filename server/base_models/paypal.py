@@ -1,5 +1,6 @@
 from datetime import timezone
 
+from mongoengine.errors import DoesNotExist, FieldDoesNotExist
 from pydantic import BaseModel, Field, EmailStr
 from typing import List, Dict, Optional
 
@@ -93,25 +94,27 @@ class PayPalCheckoutRead(MongoReadModel):
             dt = dt.astimezone(timezone.utc)
         return dt.isoformat().replace("+00:00", "Z")
 
+    @staticmethod
+    def _ref(document, field: str):
+        try:
+            return getattr(document, field, None)
+        except (DoesNotExist, FieldDoesNotExist):
+            return None
+
     @classmethod
     def from_mongo(cls, document):
         if not document:
             return None
 
+        event = cls._ref(document, "event")
+        racer = cls._ref(document, "racer")
+
         return cls(
             id=str(document.id),
             paypal_order_id=document.paypal_order_id,
             checkout_type=getattr(document, "checkout_type", None),
-            event=(
-                EventBase.from_mongo(document.event)
-                if getattr(document, "event", None)
-                else None
-            ),
-            racer=(
-                RacerBase.from_mongo(document.racer)
-                if getattr(document, "racer", None)
-                else None
-            ),
+            event=EventBase.from_mongo(event) if event else None,
+            racer=RacerBase.from_mongo(racer) if racer else None,
             purchaser_name=getattr(document, "purchaser_name", None),
             purchaser_email=getattr(document, "purchaser_email", None),
             class_entries=dict(getattr(document, "class_entries", None) or {}),

@@ -21,9 +21,16 @@ class PromoCode(EmbeddedDocument):
     code = StringField(required=True)  # "RACER29"
     type = StringField(
         required=True,
-        choices=["single_class", "all_classes"],
+        choices=["single_class", "all_classes", "ihra_membership"],
     )
     is_active = BooleanField(default=True)
+
+
+# Built-in codes inserted when missing. Existing rows are left alone so an
+# admin can deactivate them without the next config load turning them back on.
+BUILTIN_PROMO_CODES = (
+    {"code": "IHRA29", "type": "ihra_membership"},
+)
 
 class Sponsor(EmbeddedDocument):
     name = StringField(required=True)
@@ -135,4 +142,19 @@ class HydroDragsConfig(BaseDocument):
         config = cls.objects(is_active=True).first()
         if not config:
             config = cls().save()
+        return cls._ensure_builtin_promos(config)
+
+    @classmethod
+    def _ensure_builtin_promos(cls, config: "HydroDragsConfig") -> "HydroDragsConfig":
+        existing = {(p.code or "").strip().upper() for p in (config.promo_codes or [])}
+        added = False
+        for spec in BUILTIN_PROMO_CODES:
+            if spec["code"].upper() in existing:
+                continue
+            config.promo_codes.append(
+                PromoCode(code=spec["code"], type=spec["type"], is_active=True)
+            )
+            added = True
+        if added:
+            config.save()
         return config

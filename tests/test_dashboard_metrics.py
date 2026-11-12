@@ -88,6 +88,21 @@ class TestDecomposeCheckoutRevenue:
         assert part.membership == 85.0
         assert part.spectator == 100.0  # 2*30 + 1*40
 
+    def test_ihra_membership_promo_does_not_reduce_class_revenue(self):
+        prices = {"pro_stock": 150.0}
+        part = decompose_checkout_revenue(
+            class_entries={"pro_stock": "pwc1"},
+            discount_applied=0.0,
+            purchase_ihra_membership=True,
+            spectator_single_day_passes=0,
+            spectator_weekend_passes=0,
+            class_prices=prices,
+            config=CONFIG,
+            membership_discount=85.0,
+        )
+        assert part.event == 150.0
+        assert part.membership == 0.0
+
     def test_spectator_only(self):
         part = decompose_checkout_revenue(
             class_entries={},

@@ -20,6 +20,156 @@ from utils import utcnow
 logger = logging.getLogger(__name__)
 
 
+_CLASS_PROMO_TYPES = {"single_class", "all_classes"}
+
+
+def _match_active_promo(config, promo_code: str | None):
+    if not promo_code:
+        return None
+    normalized = promo_code.strip().upper()
+    return next(
+        (
+            p
+            for p in (config.promo_codes or [])
+            if (p.code or "").upper() == normalized and p.is_active
+        ),
+        None,
+    )
+
+
+def _requested_promo_codes(
+    promo_code: str | None = None,
+    promo_codes: list[str] | None = None,
+) -> list[str]:
+    """A provided list wins over the legacy single-code field."""
+    raw = promo_codes if promo_codes is not None else ([promo_code] if promo_code else [])
+    requested: list[str] = []
+    for code in raw:
+        normalized = (code or "").strip().upper()
+        if normalized:
+            requested.append(normalized)
+    return requested
+
+
+def _resolve_promos(config, requested: list[str]) -> tuple[list, str | None]:
+    """Keep the first class promo and the first IHRA promo, in request order.
+
+    Returns (accepted promos, first rejection). Rejection is one of
+    invalid, duplicate, class_limit, or ihra_limit.
+    """
+    seen: set[str] = set()
+    class_promo = None
+    ihra_promo = None
+    accepted = []
+    promo_error = None
+
+    for code in requested:
+        if code in seen:
+            if promo_error is None:
+                promo_error = "duplicate"
+            continue
+        seen.add(code)
+
+        promo = _match_active_promo(config, code)
+        if promo is None or promo.type not in _CLASS_PROMO_TYPES | {"ihra_membership"}:
+            if promo_error is None:
+                promo_error = "invalid"
+            continue
+
+        if promo.type in _CLASS_PROMO_TYPES:
+            if class_promo is not None:
+                if promo_error is None:
+                    promo_error = "class_limit"
+                continue
+            class_promo = promo
+        elif ihra_promo is not None:
+            if promo_error is None:
+                promo_error = "ihra_limit"
+            continue
+        else:
+            ihra_promo = promo
+
+        accepted.append(promo)
+
+    return accepted, promo_error
+
+
+def _promo_application(
+    config,
+    class_prices: list[float],
+    *,
+    purchase_ihra_membership: bool,
+    ihra_price: float,
+    promo_code: str | None = None,
+    promo_codes: list[str] | None = None,
+) -> dict:
+    """Apply at most one class promo and one IHRA promo."""
+    requested = _requested_promo_codes(promo_code, promo_codes)
+    accepted, promo_error = _resolve_promos(config, requested)
+
+    class_total = sum(class_prices)
+    class_discount = 0.0
+    membership_discount = 0.0
+    class_lines: list[dict] = []
+    membership_lines: list[dict] = []
+    applied_codes: list[str] = []
+
+    for promo in accepted:
+        if promo.type == "single_class" and class_prices:
+            amount = min(class_prices)
+            class_discount += amount
+            applied_codes.append(promo.code)
+            if amount:
+                class_lines.append(
+                    {
+                        "type": "discount",
+                        "label": f"Promo {promo.code} (single class)",
+                        "amount": -amount,
+                    }
+                )
+        elif promo.type == "all_classes" and class_prices:
+            class_discount += class_total
+            applied_codes.append(promo.code)
+            if class_total:
+                class_lines.append(
+                    {
+                        "type": "discount",
+                        "label": f"Promo {promo.code} (all classes)",
+                        "amount": -class_total,
+                    }
+                )
+        elif promo.type == "ihra_membership":
+            amount = float(ihra_price) if purchase_ihra_membership else 0.0
+            membership_discount += amount
+            applied_codes.append(promo.code)
+            if amount:
+                membership_lines.append(
+                    {
+                        "type": "discount",
+                        "label": f"Promo {promo.code} (IHRA membership)",
+                        "amount": -amount,
+                    }
+                )
+
+    class_discount = round(class_discount, 2)
+    membership_discount = round(membership_discount, 2)
+    if not requested:
+        promo_valid = None
+    else:
+        promo_valid = promo_error is None and len(applied_codes) == len(requested)
+
+    return {
+        "class_discount": class_discount,
+        "membership_discount": membership_discount,
+        "class_lines": class_lines,
+        "membership_lines": membership_lines,
+        "promo_code": ",".join(applied_codes) if applied_codes else None,
+        "promo_codes": applied_codes,
+        "promo_error": promo_error,
+        "promo_valid": promo_valid,
+    }
+
+
 def _paypal_capture_amount(capture: dict, *, fallback: float | None = None) -> float:
     try:
         units = capture.get("purchase_units") or []
@@ -144,6 +294,7 @@ class EventRegistrationController:
         spectator_weekend_passes: int = 0,
         purchase_ihra_membership: bool = False,
         promo_code: Optional[str] = None,
+        promo_codes: Optional[list[str]] = None,
     ) -> dict:
         """Return server-authoritative pricing breakdown without creating a checkout."""
         if not self.event:
@@ -173,49 +324,32 @@ class EventRegistrationController:
             )
 
         class_total = sum(class_prices)
-        discount = 0.0
-        applied_promo = None
-
-        if promo_code:
-            normalized = promo_code.strip().upper()
-            promo = next(
-                (
-                    p
-                    for p in (config.promo_codes or [])
-                    if p.code.upper() == normalized and p.is_active
-                ),
-                None,
-            )
-            if promo and class_prices:
-                applied_promo = promo.code
-                if promo.type == "single_class":
-                    discount = min(class_prices)
-                    line_items.append(
-                        {
-                            "type": "discount",
-                            "label": f"Promo {promo.code} (single class)",
-                            "amount": -discount,
-                        }
-                    )
-                elif promo.type == "all_classes":
-                    discount = class_total
-                    line_items.append(
-                        {
-                            "type": "discount",
-                            "label": f"Promo {promo.code} (all classes)",
-                            "amount": -discount,
-                        }
-                    )
+        ihra_list_price = float(config.ihra_membership_price)
+        promos = _promo_application(
+            config,
+            class_prices,
+            purchase_ihra_membership=purchase_ihra_membership,
+            ihra_price=ihra_list_price,
+            promo_code=promo_code,
+            promo_codes=promo_codes,
+        )
+        discount = promos["class_discount"]
+        membership_discount = promos["membership_discount"]
+        line_items.extend(promos["class_lines"])
 
         subtotal = class_total
         total = class_total - discount
 
         if purchase_ihra_membership:
-            ihra_price = float(config.ihra_membership_price)
             line_items.append(
-                {"type": "ihra_membership", "label": "IHRA Membership", "amount": ihra_price}
+                {
+                    "type": "ihra_membership",
+                    "label": "IHRA Membership",
+                    "amount": ihra_list_price,
+                }
             )
-            total += ihra_price
+            line_items.extend(promos["membership_lines"])
+            total += ihra_list_price - membership_discount
 
         if spectator_single_day_passes:
             day_price = float(config.spectator_single_day_price)
@@ -247,14 +381,19 @@ class EventRegistrationController:
 
         total = max(0.0, round(total, 2))
         discount = round(discount, 2)
+        membership_discount = round(membership_discount, 2)
 
         return {
             "line_items": line_items,
             "subtotal": round(subtotal, 2),
-            "discount_amount": discount,
+            "discount_amount": round(discount + membership_discount, 2),
+            "membership_discount": membership_discount,
             "total_amount": total,
-            "promo_code": applied_promo,
-            "promo_valid": applied_promo is not None if promo_code else None,
+            "class_discount": discount,
+            "promo_code": promos["promo_code"],
+            "promo_codes": promos["promo_codes"],
+            "promo_error": promos["promo_error"],
+            "promo_valid": promos["promo_valid"],
             "spectator_single_day_price": float(config.spectator_single_day_price),
             "spectator_weekend_price": float(config.spectator_weekend_price),
             "currency": "USD",
@@ -270,6 +409,7 @@ class EventRegistrationController:
             spectator_weekend_passes: int = 0,
             purchase_ihra_membership: bool = False,
             promo_code: Optional[str] = None,
+            promo_codes: Optional[list[str]] = None,
             paypal_service,
             return_url: str,
             cancel_url: str,
@@ -280,59 +420,19 @@ class EventRegistrationController:
 
         require_signed_waiver_for_payment(self.event, racer)
 
-        config = HydroDragsConfig.get()
-        class_map = {c.key: c for c in self.event.classes if c.is_active}
-
-        total = 0.0
-        discount = 0.0
-
-        class_prices = []
-        valid_entries = {}
-
-        for class_key, pwc_id in class_entries_map.items():
-            event_class = class_map.get(class_key)
-            if not event_class:
-                continue
-
-            class_prices.append(float(event_class.price))
-            valid_entries[class_key] = pwc_id  # 🔥 store real pwc_id
-
-        class_total = sum(class_prices)
-        applied_promo = None
-
-        if promo_code:
-            normalized = promo_code.strip().upper()
-
-            promo = next(
-                (
-                    p for p in (config.promo_codes or [])
-                    if p.code.upper() == normalized and p.is_active
-                ),
-                None,
-            )
-
-            if promo and class_prices:
-                applied_promo = promo.code
-
-                if promo.type == "single_class":
-                    discount = min(class_prices)
-
-                elif promo.type == "all_classes":
-                    discount = class_total
-
-        total += (class_total - discount)
-
-        if purchase_ihra_membership:
-            total += float(config.ihra_membership_price)
-
-        if spectator_single_day_passes:
-            total += spectator_single_day_passes * float(config.spectator_single_day_price)
-
-        if spectator_weekend_passes:
-            total += spectator_weekend_passes * float(config.spectator_weekend_price)
-
-        total = max(0.0, round(total, 2))
-        discount = round(discount, 2)
+        pricing = self.compute_registration_pricing(
+            class_entries_map=class_entries_map,
+            spectator_single_day_passes=spectator_single_day_passes,
+            spectator_weekend_passes=spectator_weekend_passes,
+            purchase_ihra_membership=purchase_ihra_membership,
+            promo_code=promo_code,
+            promo_codes=promo_codes,
+        )
+        total = pricing["total_amount"]
+        discount = pricing["class_discount"]
+        membership_discount = pricing["membership_discount"]
+        applied_promo = pricing["promo_code"]
+        valid_entries = pricing["valid_class_entries"]
 
         # Free registrations should bypass PayPal and be finalized immediately.
         if total <= 0:
@@ -347,6 +447,7 @@ class EventRegistrationController:
                 spectator_weekend_passes=spectator_weekend_passes,
                 promo_code=applied_promo,
                 discount_applied=discount,
+                membership_discount=membership_discount,
                 total_amount=total,
                 is_captured=True,
             )
@@ -449,6 +550,7 @@ class EventRegistrationController:
             spectator_weekend_passes=spectator_weekend_passes,
             promo_code=applied_promo,
             discount_applied=discount,
+            membership_discount=membership_discount,
             total_amount=total,
             is_captured=False,
         ).save()

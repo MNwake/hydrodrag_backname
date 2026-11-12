@@ -59,6 +59,7 @@ def configure_logging(settings: Settings) -> None:
     logging.getLogger("uvicorn.access").setLevel(logging.WARNING if level > logging.DEBUG else logging.DEBUG)
     logging.getLogger("uvicorn.error").setLevel(level)
     logging.getLogger("httpx").setLevel(logging.WARNING)
+    logging.getLogger("pymongo").setLevel(logging.WARNING)
 
 
 def _should_skip_request_log(method: str, path: str) -> bool:

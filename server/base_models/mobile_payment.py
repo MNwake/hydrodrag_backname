@@ -18,6 +18,7 @@ class MobileRegistrationQuoteRequest(BaseModel):
     spectator_single_day_passes: int = Field(default=0, ge=0, le=50)
     spectator_weekend_passes: int = Field(default=0, ge=0, le=50)
     promo_code: Optional[str] = None
+    promo_codes: Optional[list[str]] = None
 
 
 class MobileSpectatorQuoteRequest(BaseModel):
@@ -49,6 +50,7 @@ class MobileQuoteRequest(BaseModel):
     spectator_single_day_passes: int = Field(default=0, ge=0, le=50)
     spectator_weekend_passes: int = Field(default=0, ge=0, le=50)
     promo_code: Optional[str] = None
+    promo_codes: Optional[list[str]] = None
 
 
 class PricingLineItem(BaseModel):
@@ -66,6 +68,8 @@ class MobilePricingResponse(BaseModel):
     discount_amount: float
     total_amount: float
     promo_code: Optional[str] = None
+    promo_codes: list[str] = Field(default_factory=list)
+    promo_error: Optional[str] = None
     promo_valid: Optional[bool] = None
     spectator_single_day_price: Optional[float] = None
     spectator_weekend_price: Optional[float] = None
