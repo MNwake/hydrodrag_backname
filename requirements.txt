@@ -36,3 +36,4 @@ uvloop==0.22.1
 watchfiles==1.1.1
 websockets==16.0
 pytest==8.3.4
+pytest-asyncio==1.4.1.post1
